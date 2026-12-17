@@ -1,0 +1,43 @@
+name: Bahcekent Son Dakika Otomatik Yayin
+
+on:
+  schedule:
+    # Türkiye Saati (UTC+3): 08:00, 12:30, 17:30, 20:30
+    - cron: "0 5 * * *"
+    - cron: "30 9 * * *"
+    - cron: "30 14 * * *"
+    - cron: "30 17 * * *"
+  workflow_dispatch:
+
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: ffmpeg ve paketleri kur
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install -r requirements.txt
+
+      - name: Haber/Trafik Cek ve Paylas
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          PUBLIC_MEDIA_BASE_URL: ${{ secrets.PUBLIC_MEDIA_BASE_URL }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
+        run: |
+          HOUR_UTC=$(date -u +%H)
+          if [ "$HOUR_UTC" = "09" ]; then
+            python bahcekent_oto.py --mode reels
+          elif [ "$HOUR_UTC" = "14" ]; then
+            python bahcekent_oto.py --mode story
+          else
+            python bahcekent_oto.py --mode post
+          fi
