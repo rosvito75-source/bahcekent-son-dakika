@@ -11,9 +11,8 @@ on:
           - baseline
           - scan
         default: baseline
-  # Yalniz eslestirme, test ve baseline basarili olduktan sonra etkinlestir:
-  # schedule:
-  #   - cron: '3,13,23,33,43,53 * * * *'
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
 permissions:
   contents: read
 concurrency:
@@ -60,7 +59,7 @@ jobs:
           python radar.py --output out --state state.json $flags > radar.log
           python -c "import json;d=json.load(open('out/radar.json'));print('Sources:',len(d['feeds_ok']),'Candidates:',len(d['candidates']),'Source failures:',list(d['source_errors']))"
       - name: Grafik ve video araclari
-        if: inputs.mode == 'scan' || github.event_name == 'schedule'
+        if: (inputs.mode == 'scan' || github.event_name == 'schedule') && vars.UYM_AUTHORIZED == 'true'
         run: |
           python -m pip install pillow
           sudo apt-get update -qq
