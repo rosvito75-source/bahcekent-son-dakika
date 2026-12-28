@@ -34,6 +34,7 @@ FEEDS={
  'istanbul':gn('İstanbul (kaza OR yangın OR ulaşım OR belediye OR deprem OR son dakika) when:1d'),
  'trafik':gn('İstanbul ("E-5" OR "D-100" OR "TEM Otoyolu" OR "Kuzey Marmara Otoyolu") (kapalı OR kaza OR yoğunluk OR çalışma) when:1d'),
  'turkiye':'https://www.trthaber.com/sondakika.rss',
+ 'belediye_rss':gn('site:basaksehir.bel.tr (Bahçekent OR Bahçeşehir OR Hoşdere OR etkinlik OR duyuru) when:2d'),
  'gzt':'https://www.gzt.com/rss',
  'gzt_video':'https://www.gzt.com/rss?ContentType=video',
  'trend':'https://trends.google.com/trending/rss?geo=TR',
@@ -137,8 +138,16 @@ def main():
  p.add_argument('--defer-seen',action='store_true',help='mark only after successful private delivery')
  p.add_argument('--baseline',action='store_true',help='record initial seen IDs, no new alert from backlog')
  args=p.parse_args();now=stamp();items,tr,alerts,errors=read_inputs(args,now)
- ranked=rank(items,tr,now); top=sorted([a for a in alerts if a['recent'] and a['priority']>=85]+ranked,key=lambda a:a['priority'],reverse=True)
+ ranked=rank(items,tr,now)
  old=json.loads(args.state.read_text()) if args.state.exists() else {}
+ municipal=[];municipal_ok=[];last=old.get('__municipal_last_check')
+ if not last or now-dt.datetime.fromisoformat(last)>=dt.timedelta(minutes=50):
+  try:
+   from municipality import collect
+   municipal,municipal_ok,municipal_errors=collect(get,now);errors.update(municipal_errors)
+   if municipal_ok:old['__municipal_last_check']=utc(now)
+  except Exception as e:errors['belediye']=str(e)[:180]
+ top=sorted([a for a in alerts if a['recent'] and a['priority']>=85]+ranked+municipal,key=lambda a:a['priority'],reverse=True)
  keep={k:v for k,v in old.items() if now-dt.datetime.fromisoformat(v)<dt.timedelta(days=14)}
  # First run baseline unless explicit local inspection; no external notification is implemented by default.
  candidates=[a for a in top if a['id'] not in keep and a['priority']>=40][:10]
@@ -148,7 +157,7 @@ def main():
   for a in top:keep[a['id']]=utc(now)
   candidates=[]
  save_json(args.state,keep)
- report={'status':'ONAY_BEKLİYOR','checked_at':utc(now),'feeds_ok':[k for k in FEEDS if k not in errors],'source_errors':errors,'trend_count':len(tr),'source_items':len(items),'ranked_candidates':len(ranked),'recent_official_notices':sum(a['recent'] for a in alerts),'active_notices':alerts,'candidates':candidates,'no_publishing':True,'editorial_reference':{'gzt_web':'https://www.gzt.com/','gzt_instagram':'https://www.instagram.com/gzt/','gzt_x':'https://x.com/gztcom','social_metrics':'yetkili API olmadan ölçülmedi'},'note':'Kaynaklar gecikebilir; trafik yoğunluğu oranı, kamera ve sosyal medya ölçümleri bu sürümde doğrulanmış değil.'}
+ report={'status':'ONAY_BEKLİYOR','checked_at':utc(now),'feeds_ok':[k for k in FEEDS if k not in errors]+municipal_ok,'municipal_candidates':len(municipal),'source_errors':errors,'trend_count':len(tr),'source_items':len(items),'ranked_candidates':len(ranked),'recent_official_notices':sum(a['recent'] for a in alerts),'active_notices':alerts,'candidates':candidates,'no_publishing':True,'editorial_reference':{'gzt_web':'https://www.gzt.com/','gzt_instagram':'https://www.instagram.com/gzt/','gzt_x':'https://x.com/gztcom','social_metrics':'yetkili API olmadan ölçülmedi'},'note':'Kaynaklar gecikebilir; trafik yoğunluğu oranı, kamera ve sosyal medya ölçümleri bu sürümde doğrulanmış değil.'}
  save_json(args.output/'radar.json',report)
  print(json.dumps({k:report[k] for k in ('status','checked_at','feeds_ok','source_errors','trend_count','source_items','ranked_candidates','recent_official_notices')},ensure_ascii=False))
  for a in candidates:print(f"{a['priority']:3} | {a['status']} | {a['title'][:140]}")

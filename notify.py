@@ -50,7 +50,7 @@ def pair(bot,code):
  print('Eşleştirme bilgisi yalnızca doğrulanan özel Telegram sohbetine gönderildi.')
 def compose(item):
  title=str(item['title'])[:700]
- label='İBB DUYURUSU • TASLAK' if item['kind']=='uym' else 'GÜNDEM ADAYI • TEYİT BEKLİYOR'
+ label='İBB DUYURUSU • TASLAK' if item['kind']=='uym' else 'BELEDİYE • RESMÎ ETKİNLİK TASLAĞI' if item['kind']=='municipal_event' else 'BELEDİYE • RESMÎ DUYURU TASLAĞI' if item['kind']=='municipal_notice' else 'GÜNDEM ADAYI • TEYİT BEKLİYOR'
  urls=[s.get('link') for s in item.get('sources',[]) if str(s.get('link','')).startswith('https://')]
  if not urls and str(item.get('link','')).startswith('https://'):urls=[item['link']]
  text=label+'\n\n'+title+'\n\n'+'\n'.join(dict.fromkeys(urls[:2]))+'\n\n'+str(item.get('note',''))+'\nInstagram paylaşımı YOK; editör onayı gerekli.'
