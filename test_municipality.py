@@ -1,5 +1,5 @@
-import datetime as dt,unittest
-from municipality import events_from_detail,venue_links,notice_from_detail
+import datetime as dt,unittest,urllib.error
+from municipality import events_from_detail,venue_links,notice_from_detail,ticket_root,VENUE,TICKET
 NOW=dt.datetime(2026,12,29,0,0,tzinfo=dt.timezone.utc)
 class MunicipalTest(unittest.TestCase):
  def card(self,day,month='Ocak 2027',place='Bahçeşehir Kültür Sanat Merkezi',extra='Bilet Al'):
@@ -12,6 +12,20 @@ class MunicipalTest(unittest.TestCase):
    self.assertEqual(events_from_detail(b,'https://bilet.basaksehir.bel.tr/etkinlik/1/test',NOW),[])
  def test_allowed_links(self):
   self.assertEqual(venue_links(b'<a href="/etkinlik/3/test">Test</a><a href="https://other.site/">Bad</a>'),['https://bilet.basaksehir.bel.tr/etkinlik/3/test'])
+ def test_temporary_ticket_failure(self):
+  seen=[]
+  def fetch(url):
+   seen.append(url)
+   if url==VENUE:raise TimeoutError('timed out')
+   return b'calendar'
+  self.assertEqual(ticket_root(fetch),b'calendar')
+  self.assertEqual(seen,[VENUE,TICKET])
+ def test_access_denied_no_fallback(self):
+  seen=[]
+  def fetch(url):
+   seen.append(url);raise urllib.error.HTTPError(url,403,'Forbidden',{},None)
+  with self.assertRaises(urllib.error.HTTPError):ticket_root(fetch)
+  self.assertEqual(seen,[VENUE])
  def test_notice_dates(self):
   self.assertIsNotNone(notice_from_detail(b'<h1>Bahcekent</h1><div class="date">28.12.26</div>','https://www.basaksehir.bel.tr/test',NOW))
   self.assertIsNone(notice_from_detail(b'<h1>Bahcekent</h1><div class="date">01.12.26</div>','https://www.basaksehir.bel.tr/test',NOW))

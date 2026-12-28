@@ -22,9 +22,9 @@ def parse_time(s):
  try:return email.utils.parsedate_to_datetime(s).astimezone(dt.timezone.utc)
  except (ValueError,TypeError,AttributeError):return None
 def utc(s): return s.isoformat() if s else None
-def get(url):
+def get(url,timeout=15):
  req=urllib.request.Request(url,headers={'User-Agent':'BahcekentNewsRadar/1.0 public-feed reader','Accept':'application/rss+xml,application/xml,application/json,text/html'})
- with urllib.request.urlopen(req,timeout=15) as r:
+ with urllib.request.urlopen(req,timeout=timeout) as r:
   data=r.read(4_000_001)
   if len(data)>4_000_000: raise ValueError('source too large')
   return data
@@ -140,12 +140,12 @@ def main():
  args=p.parse_args();now=stamp();items,tr,alerts,errors=read_inputs(args,now)
  ranked=rank(items,tr,now)
  old=json.loads(args.state.read_text()) if args.state.exists() else {}
- municipal=[];municipal_ok=[];last=old.get('__municipal_last_check')
+ municipal=[];municipal_ok=[];last=old.get('__municipal_last_check_v2')
  if not last or now-dt.datetime.fromisoformat(last)>=dt.timedelta(minutes=50):
   try:
    from municipality import collect
-   municipal,municipal_ok,municipal_errors=collect(get,now);errors.update(municipal_errors)
-   if municipal_ok:old['__municipal_last_check']=utc(now)
+   municipal,municipal_ok,municipal_errors=collect(lambda url:get(url,timeout=25),now);errors.update(municipal_errors)
+   if municipal_ok:old['__municipal_last_check_v2']=utc(now)
   except Exception as e:errors['belediye']=str(e)[:180]
  top=sorted([a for a in alerts if a['recent'] and a['priority']>=85]+ranked+municipal,key=lambda a:a['priority'],reverse=True)
  keep={k:v for k,v in old.items() if now-dt.datetime.fromisoformat(v)<dt.timedelta(days=14)}

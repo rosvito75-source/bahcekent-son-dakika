@@ -1,5 +1,5 @@
 """Official municipality events & local bulletins; low-frequency public page checks."""
-import concurrent.futures, datetime as dt, hashlib, html, re, urllib.parse, unicodedata
+import concurrent.futures, datetime as dt, hashlib, html, re, urllib.parse, urllib.error, unicodedata
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 TZ=ZoneInfo('Europe/Istanbul')
@@ -71,11 +71,21 @@ def notice_from_detail(data,url,now):
  if not title:return None
  note=f'Başakşehir Belediyesi sayfası {date.strftime("%d.%m.%Y")} tarihli. Ayrıntı ve güncellik için resmî bağlantıyı incele.'
  return {'id':uid('municipal-notice',url),'title':title,'group':'belediye','kind':'municipal_notice','publisher':'Başakşehir Belediyesi','link':url,'priority':74,'status':'RESMİ_DUYURU_TASLAĞI','observed':now.isoformat(),'note':note}
+def ticket_root(get):
+ # A second public index is only a fallback for temporary network/server failures.
+ # Do not fall back if the server explicitly refuses access or rate limits us.
+ try:return get(VENUE)
+ except urllib.error.HTTPError as e:
+  if e.code not in (500,502,503,504):raise
+ except urllib.error.URLError as e:
+  if not isinstance(e.reason,TimeoutError):raise
+ except TimeoutError:pass
+ return get(TICKET)
 def collect(get,now):
  errors={};output=[]
  roots={}
  with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-  for key,job in [('belediye_takvim',pool.submit(get,VENUE)),('belediye_duyuru',pool.submit(get,BASE))]:
+  for key,job in [('belediye_takvim',pool.submit(ticket_root,get)),('belediye_duyuru',pool.submit(get,BASE))]:
    try:roots[key]=job.result()
    except Exception as e:errors[key]=type(e).__name__+': '+str(e)[:140]
  work=[]
