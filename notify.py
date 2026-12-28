@@ -1,0 +1,94 @@
+"""Explicitly authorized private Telegram bot delivery. Never publishes social media."""
+import argparse, datetime as dt, json, mimetypes, os, pathlib, re, secrets, subprocess, sys, tempfile
+from urllib.request import Request,urlopen
+from urllib.error import HTTPError,URLError
+from radar import save_json
+class BotError(Exception):pass
+class Bot:
+ def __init__(self,token,transport=urlopen):
+  if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{20,}',token):raise BotError('TELEGRAM_BOT_TOKEN eksik veya geçersiz.')
+  self._token=token;self._transport=transport
+ def call(self,method,data,files=None):
+  if method not in {'getChat','getUpdates','sendMessage','sendMediaGroup'}:raise BotError('İzin verilmeyen yöntem.')
+  if files:
+   boundary='radar'+secrets.token_hex(18);parts=[]
+   for key,val in data.items():
+    if not isinstance(val,str):val=json.dumps(val,ensure_ascii=False)
+    parts.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n'.encode(),val.encode(),b'\r\n'])
+   for key,path in files.items():
+    path=pathlib.Path(path);name=path.name
+    if not re.fullmatch(r'[a-zA-Z0-9_.-]+',name):raise BotError('Dosya adı geçersiz.')
+    if path.stat().st_size>45_000_000:raise BotError('Dosya gönderim için çok büyük.')
+    parts.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"; filename="{name}"\r\nContent-Type: {mimetypes.guess_type(name)[0] or "application/octet-stream"}\r\n\r\n'.encode(),path.read_bytes(),b'\r\n'])
+   parts.append(f'--{boundary}--\r\n'.encode());body=b''.join(parts);ctype='multipart/form-data; boundary='+boundary
+  else:
+   body=json.dumps(data,ensure_ascii=False).encode();ctype='application/json'
+  # Token lives only in request URL in memory. Never show URL, exception body, chat ID or private messages in logs.
+  try:
+   with self._transport(Request('https://api.telegram.org/bot'+self._token+'/'+method,data=body,headers={'Content-Type':ctype}),timeout=45) as r:
+    result=json.load(r)
+  except HTTPError as e:raise BotError(f'Telegram HTTP {e.code} ({method}); gönderim doğrulanmadı.') from None
+  except (URLError,TimeoutError,OSError,ValueError):raise BotError(f'Telegram {method}: bağlantı/yanıt hatası; gönderim belirsiz, otomatik tekrar yapılmadı.') from None
+  if not result.get('ok'):raise BotError(f'Telegram {method} başarısız.')
+  return result.get('result')
+ def private(self,chat_id):
+  if not re.fullmatch(r'[1-9]\d{0,19}',str(chat_id)):raise BotError('Yalnız pozitif kişisel Telegram sohbet ID kabul edilir.')
+  chat=self.call('getChat',{'chat_id':int(chat_id)})
+  if not isinstance(chat,dict) or chat.get('type')!='private' or str(chat.get('id'))!=str(chat_id):raise BotError('Hedef özel sohbet olarak doğrulanamadı.')
+  return int(chat_id)
+def pair(bot,code):
+ if not re.fullmatch(r'[A-Za-z0-9_-]{12,64}',code):raise BotError('TELEGRAM_PAIR_CODE en az 12 güvenli karakter olmalı.')
+ updates=bot.call('getUpdates',{'limit':100,'allowed_updates':['message']})
+ ids=set()
+ for update in updates or []:
+  m=update.get('message',{});chat=m.get('chat',{})
+  if chat.get('type')=='private' and secrets.compare_digest(str(m.get('text','')),('/pair '+code)):
+   ids.add(chat.get('id'))
+ if len(ids)!=1:raise BotError('Tek bir eşleşen özel sohbet bulunmadı. Botunuza eşleştirme komutunu özel mesajla gönderin.')
+ cid=bot.private(str(ids.pop()))
+ bot.call('sendMessage',{'chat_id':cid,'text':f'Bahçekent Haber Radarı eşleşti. GitHub repository secret TELEGRAM_CHAT_ID alanına şu değeri girin: {cid}. Bu mesajı başka kimseye iletmeyin.'})
+ print('Eşleştirme bilgisi yalnızca doğrulanan özel Telegram sohbetine gönderildi.')
+def compose(item):
+ title=str(item['title'])[:700]
+ label='İBB DUYURUSU • TASLAK' if item['kind']=='uym' else 'GÜNDEM ADAYI • TEYİT BEKLİYOR'
+ urls=[s.get('link') for s in item.get('sources',[]) if str(s.get('link','')).startswith('https://')]
+ if not urls and str(item.get('link','')).startswith('https://'):urls=[item['link']]
+ text=label+'\n\n'+title+'\n\n'+'\n'.join(dict.fromkeys(urls[:2]))+'\n\n'+str(item.get('note',''))+'\nInstagram paylaşımı YOK; editör onayı gerekli.'
+ return text[:3500]
+def deliver(bot,cid,report,state_path,media=True):
+ state=json.loads(state_path.read_text()) if state_path.exists() else {};count=0;uncertain=0
+ for item in report.get('candidates',[])[:5]:
+  iid=item.get('id')
+  if not iid or iid in state:continue
+  text=compose(item)
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td)
+   try:
+    if media and item.get('kind')=='uym' and item.get('recent') and item.get('priority',0)>=100:
+     (p/'report.json').write_text(json.dumps({'candidates':[item]},ensure_ascii=False))
+     try:subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('media.py')),str(p/'report.json'),'--output',str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=90)
+     except (subprocess.SubprocessError,OSError):
+      bot.call('sendMessage',{'chat_id':cid,'text':text+'\nGörsel üretilemedi.'})
+     else:
+      album=[{'type':'photo','media':'attach://cover','caption':text[:950]},{'type':'video','media':'attach://video'}]
+      bot.call('sendMediaGroup',{'chat_id':cid,'media':album},{'cover':p/'trafik_4x5.png','video':p/'trafik_preview.mp4'})
+    else:bot.call('sendMessage',{'chat_id':cid,'text':text,'link_preview_options':{'is_disabled':True}})
+   except BotError:
+    # Stop on uncertain delivery to avoid duplicating the same draft on retry. Manual verification needed.
+    state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();save_json(state_path,state);uncertain+=1
+    print('Bir Telegram gönderimi doğrulanamadı. Özel sohbeti kontrol edin; otomatik tekrar engellendi.')
+    break
+   else:
+    state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();save_json(state_path,state);count+=1
+ print('Doğrulanmış Telegram gönderimi:',count)
+ if uncertain:raise BotError('Belirsiz sonuç; özel sohbet doğrulaması gerekli.')
+def main():
+ p=argparse.ArgumentParser();mode=p.add_mutually_exclusive_group(required=True);mode.add_argument('--pair',action='store_true');mode.add_argument('--test',action='store_true');mode.add_argument('--send',type=pathlib.Path);p.add_argument('--state',type=pathlib.Path,default=pathlib.Path('state.json'));p.add_argument('--text-only',action='store_true');a=p.parse_args()
+ try:
+  bot=Bot(os.environ.get('TELEGRAM_BOT_TOKEN',''))
+  if a.pair:pair(bot,os.environ.get('TELEGRAM_PAIR_CODE',''));return
+  cid=bot.private(os.environ.get('TELEGRAM_CHAT_ID',''))
+  if a.test:bot.call('sendMessage',{'chat_id':cid,'text':'✅ Bahçekent Haber Radarı özel Telegram bağlantı testi başarılı. Instagram paylaşımı yapılmadı.'});print('Özel Telegram test mesajı API tarafından kabul edildi.')
+  else:deliver(bot,cid,json.loads(a.send.read_text()),a.state,not a.text_only)
+ except BotError as e:print(str(e),file=sys.stderr);sys.exit(1)
+if __name__=='__main__':main()
