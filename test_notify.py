@@ -1,4 +1,4 @@
-import unittest,tempfile,pathlib
+import unittest,tempfile,pathlib,json,subprocess
 from unittest.mock import Mock,patch
 from notify import Bot,BotError,pair,deliver,send_graphic_album,compose_caption
 class Telegram(unittest.TestCase):
@@ -51,6 +51,19 @@ class Telegram(unittest.TestCase):
   self.assertIn('Örnek Haber',text)
   self.assertIn('doğrulanmadı',text)
   self.assertIn('#İstanbul',text)
+ def test_render_failure_retries_without_text(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td)/'state.json';b=Mock()
+   item={'id':'x','kind':'rss','title':'Deneme'}
+   with patch('notify.send_graphic_album',side_effect=subprocess.CalledProcessError(1,'render')):
+    with self.assertRaises(BotError):deliver(b,123,{'candidates':[item]},p)
+    self.assertNotIn('x',json.loads(p.read_text()))
+    self.assertIn('__media_retry__x',json.loads(p.read_text()))
+    b.call.assert_not_called()
+   with patch('notify.send_graphic_album'):
+    deliver(b,123,{'candidates':[item]},p)
+    self.assertIn('x',json.loads(p.read_text()))
+    self.assertNotIn('__media_retry__x',json.loads(p.read_text()))
  def test_token_not_in_error(self):
   with self.assertRaises(BotError) as e:Bot('invalid-token')
   self.assertNotIn('invalid-token',str(e.exception))

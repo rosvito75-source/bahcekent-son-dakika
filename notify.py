@@ -108,7 +108,7 @@ def send_graphic_album(bot,cid,item,text):
   bot.call('sendMessage',{'chat_id':cid,'text':compose_caption(item,credits),'link_preview_options':{'is_disabled':True}})
   return result
 def deliver(bot,cid,report,state_path,media=True):
- state=json.loads(state_path.read_text()) if state_path.exists() else {};count=0;albums=0;fallback=0;uncertain=0
+ state=json.loads(state_path.read_text()) if state_path.exists() else {};count=0;albums=0;fallback=0;uncertain=0;render_errors=0
  for item in report.get('candidates',[])[:5]:
   iid=item.get('id')
   if not iid or iid in state:continue
@@ -117,17 +117,25 @@ def deliver(bot,cid,report,state_path,media=True):
    if media:
     try:send_graphic_album(bot,cid,item,text);albums+=1
     except (subprocess.SubprocessError,OSError):
-     # No second transport attempt: only render failures trigger text fallback.
-     bot.call('sendMessage',{'chat_id':cid,'text':text+'\nGÖRSEL/VİDEO ÜRETİM HATASI: taslak metin olarak iletildi.','link_preview_options':{'is_disabled':True}});fallback+=1
+     # Never send an incomplete text-only story. Retry one time on a later scan.
+     retry='__media_retry__'+iid;now=dt.datetime.now(dt.timezone.utc).isoformat()
+     if retry in state:
+      state[iid]=now;state.pop(retry,None)
+      print('Medya ikinci üretim denemesinde de başarısız; eksik haber gönderilmedi.')
+     else:
+      state[retry]=now
+      print('Medya üretimi başarısız; bir sonraki taramada bir kez daha denenecek.')
+     save_json(state_path,state);render_errors+=1;continue
    else:bot.call('sendMessage',{'chat_id':cid,'text':text,'link_preview_options':{'is_disabled':True}})
   except BotError:
    state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();save_json(state_path,state);uncertain+=1
    print('Bir Telegram gönderimi doğrulanamadı. Özel sohbeti kontrol edin; otomatik tekrar engellendi.')
    break
   else:
-   state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();save_json(state_path,state);count+=1
+   state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();state.pop('__media_retry__'+iid,None);save_json(state_path,state);count+=1
  print('Doğrulanmış Telegram gönderimi:',count,'Görsel+video albümü:',albums,'Üretim hatasıyla metin:',fallback)
  if uncertain:raise BotError('Belirsiz sonuç; özel sohbet doğrulaması gerekli.')
+ if render_errors:raise BotError(f'{render_errors} medya üretim hatası; eksik metin paketi gönderilmedi.')
 def main():
  p=argparse.ArgumentParser();mode=p.add_mutually_exclusive_group(required=True);mode.add_argument('--pair',action='store_true');mode.add_argument('--test',action='store_true');mode.add_argument('--send',type=pathlib.Path);p.add_argument('--state',type=pathlib.Path,default=pathlib.Path('state.json'));p.add_argument('--text-only',action='store_true');a=p.parse_args()
  try:

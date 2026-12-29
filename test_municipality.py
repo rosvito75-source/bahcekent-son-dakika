@@ -1,5 +1,5 @@
 import datetime as dt,unittest,urllib.error
-from municipality import events_from_detail,venue_links,notice_from_detail,ticket_root,VENUE,TICKET
+from municipality import events_from_detail,venue_links,notice_from_detail,ticket_root,event_image_url,VENUE,TICKET
 NOW=dt.datetime(2026,12,29,0,0,tzinfo=dt.timezone.utc)
 class MunicipalTest(unittest.TestCase):
  def card(self,day,month='Ocak 2027',place='Bahçeşehir Kültür Sanat Merkezi',extra='Bilet Al'):
@@ -12,6 +12,10 @@ class MunicipalTest(unittest.TestCase):
    self.assertEqual(events_from_detail(b,'https://bilet.basaksehir.bel.tr/etkinlik/1/test',NOW),[])
  def test_allowed_links(self):
   self.assertEqual(venue_links(b'<a href="/etkinlik/3/test">Test</a><a href="https://other.site/">Bad</a>'),['https://bilet.basaksehir.bel.tr/etkinlik/3/test'])
+ def test_event_image_host_and_path(self):
+  self.assertEqual(event_image_url(b'<meta property="og:image" content="/upload/etkinlik/2026/a.jpg">'),TICKET+'upload/etkinlik/2026/a.jpg')
+  self.assertEqual(event_image_url(b'<meta property="og:image" content="https://evil.test/a.jpg">'),'')
+  self.assertEqual(event_image_url(b'<meta property="og:image" content="/upload/etkinlik/../a.jpg">'),'')
  def test_temporary_ticket_failure(self):
   seen=[]
   def fetch(url):

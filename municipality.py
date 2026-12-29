@@ -41,6 +41,16 @@ class DivCards(HTMLParser):
   if tag=='div' and self.active:
    self.depth-=1
    if not self.depth:self.cards.append(' '.join(' '.join(self.buf).split()));self.active=False
+def event_image_url(data):
+ # Only the official event art explicitly designated on this event page.
+ class ImageParser(HTMLParser):
+  def __init__(self):super().__init__(convert_charrefs=True);self.url=''
+  def handle_starttag(self,tag,attrs):
+   a=dict(attrs)
+   if tag=='meta' and a.get('property')=='og:image' and not self.url:self.url=a.get('content','')
+ p=ImageParser();p.feed(data.decode('utf-8','replace'))
+ u=urllib.parse.urljoin(TICKET,p.url)
+ return u if re.fullmatch(r'https://bilet\.basaksehir\.bel\.tr/upload/etkinlik/[A-Za-z0-9_./-]+\.(?:jpg|jpeg|png)',u,re.I) and '..' not in u else ''
 def events_from_detail(data,url,now):
  raw=data.decode('utf-8','replace');p=DivCards();p.feed(raw);out=[];today=now.astimezone(TZ).date()
  age_match=re.search(r'(\d+)\s+ve\s+üzeri\s+yaş',clean(raw),re.I);age=(age_match.group(1)+'+') if age_match else ''
@@ -56,7 +66,7 @@ def events_from_detail(data,url,now):
   if 'biletler tukendi' in norm(s) or 'tukendi' in norm(s):continue
   title=title.strip();when=date.isoformat()+' '+time
   note=f'Başakşehir Belediyesi resmî etkinlik sayfasında listeleniyor. {date.strftime("%d.%m.%Y")} {time} • {venue} • {price}.'+(f' Yaş: {age}.' if age else '')+' Bilet durumu değişebilir; yayımlamadan önce kontrol et.'
-  out.append({'id':uid('municipal-event',url,when,price),'title':title,'group':'belediye','kind':'municipal_event','publisher':'Başakşehir Belediyesi','link':url,'priority':83,'status':'RESMİ_ETKİNLİK_TASLAĞI','start':when,'venue':venue,'price':price,'age':age,'observed':now.isoformat(),'note':note})
+  out.append({'id':uid('municipal-event',url,when,price),'title':title,'image_url':event_image_url(data),'group':'belediye','kind':'municipal_event','publisher':'Başakşehir Belediyesi','link':url,'priority':83,'status':'RESMİ_ETKİNLİK_TASLAĞI','start':when,'venue':venue,'price':price,'age':age,'observed':now.isoformat(),'note':note})
  return out
 def notice_from_detail(data,url,now):
  raw=data.decode('utf-8','replace');m=re.search(r'<div\s+class="date"[^>]*>\s*(\d{1,2}\.\d{1,2}\.\d{2,4})',raw,re.I)
