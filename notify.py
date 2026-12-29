@@ -9,7 +9,7 @@ class Bot:
   if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{20,}',token):raise BotError('TELEGRAM_BOT_TOKEN eksik veya geçersiz.')
   self._token=token;self._transport=transport
  def call(self,method,data,files=None):
-  if method not in {'getChat','getUpdates','sendMessage','sendMediaGroup'}:raise BotError('İzin verilmeyen yöntem.')
+  if method not in {'getChat','getUpdates','sendMessage','sendVideo','sendPhoto','sendMediaGroup'}:raise BotError('İzin verilmeyen yöntem.')
   if files:
    boundary='radar'+secrets.token_hex(18);parts=[]
    for key,val in data.items():
@@ -104,9 +104,25 @@ def send_graphic_album(bot,cid,item,text):
   credits_file=p/'media_credits.txt'
   credits=credits_file.read_text().strip() if credits_file.is_file() else 'Yapay zekâ seslendirmesi.'
   caption='ÖZEL TASLAK • YAYIN ÖNCESİ TEYİT VE GÖRSEL İZNİ GEREKLİ\n\n'+str(item['title'])[:750]
-  album=[{'type':'photo','media':'attach://cover','caption':caption},{'type':'video','media':'attach://video','supports_streaming':True}]
-  result=bot.call('sendMediaGroup',{'chat_id':cid,'media':album},{'cover':p/'haber_4x5.png','video':p/'haber_video.mp4'})
-  if not isinstance(result,list) or len(result)!=2:raise BotError('Telegram albüm yanıtı doğrulanamadı.')
+  # Standalone video is intentionally first: Telegram's mixed album may hide it.
+  # Validate both files and the audio/video streams before sending anything.
+  video=p/'haber_video.mp4';cover=p/'haber_4x5.png'
+  if not video.is_file() or not cover.is_file() or not video.stat().st_size or not cover.stat().st_size:
+   raise OSError('Video veya kapak oluşturulmadı.')
+  probe=subprocess.run(['ffprobe','-v','error','-show_entries','stream=codec_type,codec_name,width,height:format=duration','-of','json',str(video)],check=True,capture_output=True,text=True,timeout=15)
+  try:
+   info=json.loads(probe.stdout);streams=info['streams'];duration=float(info['format']['duration'])
+   v=next(x for x in streams if x['codec_type']=='video')
+   a=next(x for x in streams if x['codec_type']=='audio')
+   if v['codec_name']!='h264' or a['codec_name']!='aac' or not 1<duration<150 or v['height']<=v['width']:raise ValueError()
+  except (KeyError,ValueError,StopIteration,TypeError,IndexError) as e:
+   raise OSError('Sesli dikey video doğrulanamadı.') from e
+  result=bot.call('sendVideo',{'chat_id':cid,'video':'attach://video','caption':'VİDEO HABER • '+str(item['title'])[:750],'supports_streaming':True,'duration':round(duration),'width':v['width'],'height':v['height']},{'video':video})
+  if not isinstance(result,dict) or not result.get('video',{}).get('file_id') or str(result.get('chat',{}).get('id'))!=str(cid):
+   raise BotError('Telegram ayrı video yanıtı doğrulanamadı.')
+  photo_result=bot.call('sendPhoto',{'chat_id':cid,'photo':'attach://cover','caption':caption},{'cover':cover})
+  if not isinstance(photo_result,dict) or not photo_result.get('photo') or str(photo_result.get('chat',{}).get('id'))!=str(cid):
+   raise BotError('Telegram ayrı görsel yanıtı doğrulanamadı.')
   # Separate copyable caption, not truncated to Telegram's media-caption limit.
   bot.call('sendMessage',{'chat_id':cid,'text':compose_caption(item),'link_preview_options':{'is_disabled':True}})
   # Separate private editorial verification note, never copied into an Instagram post.
@@ -141,7 +157,7 @@ def deliver(bot,cid,report,state_path,media=True):
    break
   else:
    state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();state.pop('__media_retry__'+iid,None);save_json(state_path,state);count+=1
- print('Doğrulanmış Telegram gönderimi:',count,'Görsel+video albümü:',albums,'Üretim hatasıyla metin:',fallback)
+ print('Doğrulanmış Telegram gönderimi:',count,'Ayrı görsel+video:',albums,'Üretim hatasıyla metin:',fallback)
  if uncertain:raise BotError('Belirsiz sonuç; özel sohbet doğrulaması gerekli.')
  if render_errors:raise BotError(f'{render_errors} medya üretim hatası; eksik metin paketi gönderilmedi.')
 def main():
@@ -153,7 +169,7 @@ def main():
   if a.test:
    item={'id':'media-test','kind':'test','title':'Bahçekent haber radarı yeni yüzüyle hazır','observed':dt.datetime.now(dt.timezone.utc).isoformat()}
    send_graphic_album(bot,cid,item,'TEST: Bu görsel ve sesli video yalnızca sistem kontrolüdür, gerçek haber değildir. Instagram paylaşımı yapılmadı.')
-   print('Özel Telegram görsel + sesli video albümü ve ayrı açıklama metni API tarafından kabul edildi.')
+   print('Özel Telegram ayrı sesli video, ayrı görsel ve açıklama metni API tarafından kabul edildi.')
   else:deliver(bot,cid,json.loads(a.send.read_text()),a.state,not a.text_only)
  except (BotError,subprocess.SubprocessError,OSError) as e:
   # Don't print third-party exception details or secret-bearing URLs.

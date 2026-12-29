@@ -36,20 +36,34 @@ class Telegram(unittest.TestCase):
     deliver(b,123,{'candidates':candidates},p)
     self.assertEqual(album.call_count,2)
     b.call.assert_not_called()
- def test_album_is_private_photo_and_video(self):
-  b=Mock();b.call.return_value=[{'photo':[]},{'video':{}}]
-  with patch('notify.subprocess.run'):
+ def test_video_first_and_separate_photo(self):
+  b=Mock();b.call.side_effect=[{'video':{'file_id':'video1'},'chat':{'id':123}},{'photo':[{'file_id':'photo1'}],'chat':{'id':123}},{},{}]
+  def render(cmd,*args,**kwargs):
+   if cmd[0]=='ffprobe':
+    return Mock(stdout=json.dumps({'streams':[{'codec_type':'video','codec_name':'h264','width':720,'height':1280},{'codec_type':'audio','codec_name':'aac'}],'format':{'duration':'20.0'}}))
+   path=pathlib.Path(cmd[cmd.index('--output')+1]);(path/'haber_video.mp4').write_bytes(b'video');(path/'haber_4x5.png').write_bytes(b'photo')
+  with patch('notify.subprocess.run',side_effect=render):
    send_graphic_album(b,123,{'id':'x','kind':'rss','title':'Test'},'Test')
-  method,data=b.call.call_args_list[0].args[:2]
-  self.assertEqual(method,'sendMediaGroup')
-  self.assertEqual(data['chat_id'],123)
-  self.assertEqual([m['type'] for m in data['media']],['photo','video'])
-  method,data=b.call.call_args_list[1].args[:2]
-  self.assertEqual(method,'sendMessage')
-  self.assertIn('AÇIKLAMA METNİ',data['text'])
-  self.assertIn('TEYİT BEKLİYOR',data['text'])
-  self.assertNotIn('Yapay zekâ',data['text'])
-  self.assertIn('EDİTÖR KONTROL NOTU',b.call.call_args_list[2].args[1]['text'])
+  self.assertEqual([c.args[0] for c in b.call.call_args_list],['sendVideo','sendPhoto','sendMessage','sendMessage'])
+  self.assertEqual(b.call.call_args_list[0].args[1]['chat_id'],123)
+  self.assertTrue(b.call.call_args_list[0].args[1]['supports_streaming'])
+  self.assertIn('AÇIKLAMA METNİ',b.call.call_args_list[2].args[1]['text'])
+  self.assertNotIn('Yapay zekâ',b.call.call_args_list[2].args[1]['text'])
+  self.assertIn('EDİTÖR KONTROL NOTU',b.call.call_args_list[3].args[1]['text'])
+ def test_missing_video_stops_before_any_delivery(self):
+  b=Mock()
+  with patch('notify.subprocess.run'):
+   with self.assertRaises(OSError):send_graphic_album(b,123,{'id':'x','kind':'rss','title':'Test'},'Test')
+  b.call.assert_not_called()
+ def test_video_response_must_confirm_video(self):
+  b=Mock();b.call.return_value={'photo':[{}],'chat':{'id':123}}
+  def render(cmd,*args,**kwargs):
+   if cmd[0]=='ffprobe':
+    return Mock(stdout=json.dumps({'streams':[{'codec_type':'video','codec_name':'h264','width':720,'height':1280},{'codec_type':'audio','codec_name':'aac'}],'format':{'duration':'20.0'}}))
+   path=pathlib.Path(cmd[cmd.index('--output')+1]);(path/'haber_video.mp4').write_bytes(b'video');(path/'haber_4x5.png').write_bytes(b'photo')
+  with patch('notify.subprocess.run',side_effect=render):
+   with self.assertRaises(BotError):send_graphic_album(b,123,{'id':'x','kind':'rss','title':'Test'},'Test')
+  self.assertEqual(b.call.call_count,1)
  def test_caption_has_verified_event_fields(self):
   text=compose_caption({'kind':'municipal_event','title':'Çocuk müzikali','venue':'Bahçeşehir','start':'2027-01-03 13:00','price':'100 TL','age':'3+','link':'https://example.com'},'Yapay zekâ seslendirmesi.')
   for part in ['Çocuk müzikali','Bahçeşehir','2027-01-03 13:00','100 TL','3+','#Bahçeşehir']:self.assertIn(part,text)
