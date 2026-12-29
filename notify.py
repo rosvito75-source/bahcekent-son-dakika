@@ -60,8 +60,15 @@ def send_graphic_album(bot,cid,item,text):
  with tempfile.TemporaryDirectory() as td:
   p=pathlib.Path(td)
   (p/'item.json').write_text(json.dumps(item,ensure_ascii=False))
-  subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('news_media.py')),str(p/'item.json'),'--output',str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=90)
-  caption=(('GÖRSEL / VİDEO • EDİTÖR TASLAĞI\n'+text)[:900]+'\nGrafik video (gerçek olay görüntüsü değil).')
+  subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('news_media.py')),str(p/'item.json'),'--output',str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=150)
+  credits_file=p/'media_credits.txt'
+  credits=credits_file.read_text().strip() if credits_file.is_file() else 'Yapay zekâ seslendirmesi.'
+  tail='\n\nGrafik video; olay görüntüsü değildir.\n'+credits
+  head='GÖRSEL / SESLİ VİDEO • EDİTÖR TASLAĞI\n'+text
+  budget=max(0,1024-len(tail))
+  if len(head)>budget:
+   head=head[:max(0,budget-1)].rsplit(' ',1)[0]+'…'
+  caption=head+tail
   album=[{'type':'photo','media':'attach://cover','caption':caption},{'type':'video','media':'attach://video','supports_streaming':True}]
   result=bot.call('sendMediaGroup',{'chat_id':cid,'media':album},{'cover':p/'haber_4x5.png','video':p/'haber_video.mp4'})
   if not isinstance(result,list) or len(result)!=2:raise BotError('Telegram albüm yanıtı doğrulanamadı.')
@@ -94,9 +101,9 @@ def main():
   if a.pair:pair(bot,os.environ.get('TELEGRAM_PAIR_CODE',''));return
   cid=bot.private(os.environ.get('TELEGRAM_CHAT_ID',''))
   if a.test:
-   item={'id':'media-test','kind':'test','title':'Haber radarı görsel ve video gönderim testi','observed':dt.datetime.now(dt.timezone.utc).isoformat()}
-   send_graphic_album(bot,cid,item,'TEST: Bu görsel ve video yalnızca sistem kontrolüdür, gerçek haber değildir. Instagram paylaşımı yapılmadı.')
-   print('Özel Telegram görsel + video albümü API tarafından kabul edildi.')
+   item={'id':'media-test','kind':'test','title':'Bahçekent haber radarı yeni yüzüyle hazır','observed':dt.datetime.now(dt.timezone.utc).isoformat()}
+   send_graphic_album(bot,cid,item,'TEST: Bu görsel ve sesli video yalnızca sistem kontrolüdür, gerçek haber değildir. Instagram paylaşımı yapılmadı.')
+   print('Özel Telegram görsel + sesli video albümü API tarafından kabul edildi.')
   else:deliver(bot,cid,json.loads(a.send.read_text()),a.state,not a.text_only)
  except (BotError,subprocess.SubprocessError,OSError) as e:
   # Don't print third-party exception details or secret-bearing URLs.

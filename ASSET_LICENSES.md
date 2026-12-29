@@ -1,0 +1,4 @@
+# Haber radarı medya kaynakları
+
+- Bahçeşehir gölet parkı arşiv fotoğrafı: Mustafa Alali2, Wikimedia Commons; 17 Haziran 2020. [Dosya sayfası](https://commons.wikimedia.org/wiki/File:Bah%C3%A7e%C5%9Fehir_g%C3%B6let_park.jpg), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Görsel yalnız orantılı küçültüldü (1600×1200). Ayrı fotoğraf panelinde gösterilir; fotoğrafa ait hak ve lisans marka tasarımından bağımsızdır. Olay görüntüsü değildir.
+- Yapay zekâ seslendirmesi: [Seslen TTS](https://huggingface.co/seslen-tr/seslen-tts), model ağırlıkları CC BY-SA 4.0, kod MIT. Yapay ses olduğu videoda/caption'da belirtilir. Gerçek kişiyi taklit etmez. Pin: 864608bf65391e41564c5c45d56383c754ef8695. Kamuya yayınlamadan önce ses/görsel lisansları ve haber güncelliği editörce kontrol edilmelidir.

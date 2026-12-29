@@ -1,7 +1,7 @@
-"""Branded original news graphics. No stock or simulated event photographs,
-no music and no publication. A silent motion-card preview, not event footage."""
-import argparse, datetime as dt, json, pathlib, re, subprocess
-from PIL import Image, ImageDraw
+"""Branded editorial news graphics and Turkish neural AI narration.
+Archival photographs are clearly labelled; no fake event footage or music."""
+import argparse, datetime as dt, json, pathlib, re, subprocess, os, math, wave
+from PIL import Image, ImageDraw, ImageOps
 from zoneinfo import ZoneInfo
 from media import font, G, Y, W
 DARK='#032722'; SOFT='#BFD7CE'; GRID='#0E463E'; LIGHT='#F5F7F3'
@@ -51,73 +51,79 @@ def timestamp(i):
   v=dt.datetime.fromisoformat(i.get('observed') or i.get('published')).astimezone(ZoneInfo('Europe/Istanbul'))
  except (TypeError,ValueError):v=dt.datetime.now(ZoneInfo('Europe/Istanbul'))
  return v.strftime('%d.%m.%Y  •  %H:%M')
+ARCHIVE=pathlib.Path(__file__).with_name('bahcesehir_archive.jpg')
+ARCHIVE_CREDIT='Bahçeşehir Gölet Parkı (2020), Mustafa Alali2 / Wikimedia Commons, CC BY-SA 4.0; orantılı küçültüldü. https://commons.wikimedia.org/wiki/File:Bah%C3%A7e%C5%9Fehir_g%C3%B6let_park.jpg'
+VOICE_CREDIT='Ses: yapay zekâ (Seslen TTS, CC BY-SA 4.0). https://huggingface.co/seslen-tr/seslen-tts'
+def use_archive(i):
+ # Only positively identified Bahçeşehir locality. Not for breaking traffic or crimes.
+ t=upper(clean(i.get('title'))+' '+clean(i.get('venue')))
+ if i.get('kind')=='test':return ARCHIVE.is_file()
+ return ARCHIVE.is_file() and 'BAHÇEŞEHİR' in t and i.get('kind') in ('municipal_event','municipal_notice')
 def page(story):
  w,h=1080,1920 if story else 1350
- im=Image.new('RGB',(w,h),DARK);d=ImageDraw.Draw(im)
- for y in range(0,h,100): d.line((0,y,w,y),fill=GRID,width=1)
- for x in range(0,w,100): d.line((x,0,x,h),fill=GRID,width=1)
- d.polygon([(770,0),(1080,0),(1080,650)],fill=G)
- d.line((770,0,1080,650),fill=Y,width=4)
- d.rectangle((0,0,w,12),fill=Y)
+ im=Image.new('RGB',(w,h),G);d=ImageDraw.Draw(im)
+ d.rectangle((0,0,w,9),fill=Y)
  return im,d,w,h
-def header(d,w,y):
- d.rounded_rectangle((54,y,130,y+76),radius=14,fill=Y)
- d.text((92,y+38),'B!',font=font(46),fill=DARK,anchor='mm')
- d.text((151,y+5),'BAHÇEKENT',font=font(30,'bold'),fill=W)
- d.text((151,y+42),'SON DAKİKA',font=font(30,'bold'),fill=Y)
-def footer(d,w,h,story):
- y=h-(240 if story else 132)
+def header(d,w,story,i):
+ y=122 if story else 48
+ d.rounded_rectangle((48,y,124,y+76),radius=13,fill=Y)
+ d.text((86,y+38),'B!',font=font(45),fill=G,anchor='mm')
+ d.text((145,y+12),'BAHÇEKENT / SON DAKİKA',font=font(35,'bold'),fill=W)
+ d.text((w-48,y+25),timestamp(i).split('  •')[0],font=font(30,'bold'),fill=Y,anchor='ra')
+ d.line((48,y+112,w-48,y+112),fill=Y,width=4)
+ return y+132
+def footer(d,w,h,story,i):
+ y=h-(222 if story else 114)
  d.rectangle((0,y,w,h),fill=G);d.rectangle((0,y,w,y+6),fill=Y)
- d.text((54,y+32),'@bahcekentsondakika',font=font(30,'bold'),fill=W)
- d.text((54,y+76),'ÖZEL EDİTÖR TASLAĞI  •  OTOMATİK YAYIN YOK',font=font(22,'body'),fill=SOFT)
-def icon(d,group,x,y,size):
- # Clearly schematic geometry, not source photography.
- c=Y;line=max(4,size//28);a=size//2;left=x-a;top=y-a;right=x+a;bottom=y+a
- d.ellipse((left,top,right,bottom),outline=GRID,width=line+2)
- d.ellipse((left+24,top+24,right-24,bottom-24),outline=SOFT,width=max(2,line//2))
- r=int(size*.26);lw=max(5,line)
- if group=='ETKİNLİK':
-  d.rounded_rectangle((x-r,y-r,x+r,y+r),radius=10,outline=c,width=lw)
-  d.line((x-r,y-r//3,x+r,y-r//3),fill=c,width=lw)
-  for dx in (-r//2,r//2):d.line((x+dx,y-r-12,x+dx,y-r+18),fill=c,width=lw)
-  for dx in (-r//2,0,r//2):d.ellipse((x+dx-4,y+14,x+dx+4,y+22),fill=W)
- elif group=='TRAFİK':
-  d.line((x-r,y+r,x-r//2,y-r),fill=c,width=lw);d.line((x+r,y+r,x+r//2,y-r),fill=c,width=lw)
-  for dy in (-r+12,-r//2+14,r//3):d.line((x,y+dy,x,y+dy+16),fill=W,width=lw)
- else:
-  d.rounded_rectangle((x-r,y-r,x+r,y+r),radius=8,outline=c,width=lw)
-  d.rectangle((x-r+16,y-r+16,x-r+42,y-r+48),fill=SOFT)
-  for dy in (-r+18,-r+40,2*r//5):
-   d.line((x-r+52 if dy<0 else x-r+16,y+dy,x+r-16,y+dy),fill=W,width=lw)
+ d.text((48,y+26),'@bahcekentsondakika',font=font(29,'bold'),fill=W)
+ d.text((w-48,y+26),'ÖZEL TASLAK' if i.get('kind')!='test' else 'SİSTEM TESTİ',font=font(27,'bold'),fill=Y,anchor='ra')
+ d.text((48,y+67),'YAPAY ZEKÂ SESLENDİRMESİ  •  EDİTÖR ONAYI GEREKLİ',font=font(22,'body'),fill=SOFT)
+def headline(d,s,x,y,width,height,maxsize=96):
+ # White leading lines, gold emphasis at the close; no changed headline facts.
+ for size in range(maxsize,31,-2):
+  f=font(size);ls=lines(d,s,f,width);step=round(size*1.13)
+  if len(ls)*step<=height:break
+ limit=max(1,height//step)
+ if len(ls)>limit:
+  ls=ls[:limit];last=ls[-1]
+  while last and d.textlength(last+'…',font=f)>width:last=last[:-1]
+  ls[-1]=last+'…'
+ for n,l in enumerate(ls):
+  d.text((x,y),l,font=f,fill=Y if n==len(ls)-1 else W,anchor='lt');y+=step
+ return y
 def cover(i,path,story=False):
- im,d,w,h=page(story);header(d,w,145 if story else 55);m=54
- group,status=label(i);y=315 if story else 200
- d.text((m,y),timestamp(i),font=font(29,'body'),fill=SOFT)
- y+=66;d.rectangle((m,y,m+min(570,round(d.textlength(group,font=font(39)))+66),y+68),fill=Y)
- d.text((m+20,y+12),group,font=font(39),fill=DARK)
- y+=112
- end=block(d,upper(crop(i.get('title'),280)),m,y,w-2*m,800 if story else 480,85 if story else 77,36)
- box_y=max(end+35,1120 if story else 840)
- bottom=h-(285 if story else 175)
- box_y=min(box_y,bottom-210)
- gap=box_y-end-30
- if gap>=174:
-  size=min(295,gap-12)
-  icon(d,group,w-54-size//2,end+gap//2,size)
-  if gap>=240:
-   d.text((m,end+gap//2-25),'BAHÇEKENT HABER RADARI',font=font(27,'bold'),fill=SOFT)
- d.rounded_rectangle((m,box_y,w-m,bottom),radius=18,fill=G,outline=GRID,width=3)
- d.text((m+28,box_y+26),status,font=font(30,'bold'),fill=Y)
- if i.get('kind')=='municipal_event':
-  note=' • '.join(clean(i.get(k)) for k in ['start','venue','price'] if i.get(k))
- elif i.get('kind')=='test':note='Bu bir deneme görselidir; gerçek haber değildir.'
- else:note='Kaynak başlığı / resmî duyuru. Paylaşımdan önce güncelliği kontrol edin.'
- block(d,note,m+28,box_y+86,w-2*m-56,bottom-box_y-102,38 if story else 32,24,SOFT,'bold')
- footer(d,w,h,story);im.save(path)
+ im,d,w,h=page(story);y=header(d,w,story,i);m=52;group,status=label(i)
+ has=use_archive(i)
+ if has:
+  # Photo in its own full-aspect panel: no fabricated incident image.
+  photo=Image.open(ARCHIVE).convert('RGB')
+  pw=w;ph=round(pw*photo.height/photo.width)
+  if not story:
+   pw=880 if len(clean(i.get('title')))<78 else 720 if len(clean(i.get('title')))<145 else 620
+   ph=round(pw*photo.height/photo.width)
+  im.paste(photo.resize((pw,ph),Image.Resampling.LANCZOS),((w-pw)//2,y))
+  y+=ph+13
+  d.text((m,y),'BAHÇEŞEHİR GÖLET PARKI • ARŞİV / 2020',font=font(24,'bold'),fill=W)
+  y+=48
+ else:
+  # No falsely implied picture: a distinct, high-contrast editorial cover.
+  d.text((m,y+32),timestamp(i).split('  •  ')[-1]+'  •  HABER RADARI',font=font(30,'bold'),fill=SOFT)
+  y+=122
+ tw=min(w-2*m,int(d.textlength(group,font=font(39)))+58)
+ d.rectangle((m,y,m+tw,y+65),fill=Y);d.text((m+19,y+10),group,font=font(39),fill=G);y+=96
+ foot=h-(222 if story else 114)
+ title=upper(crop(i.get('title'),260))
+ # Densely set leading title, hold 65 px status band.
+ height=max(100,foot-y-75)
+ headline.top=y;end=headline(d,title,m,y,w-2*m,height,90 if story else 72)
+ sy=foot-61
+ d.line((m,sy-10,w-m,sy-10),fill=Y,width=3)
+ d.text((m,sy+4),status,font=font(28,'bold'),fill=Y)
+ footer(d,w,h,story,i);im.save(path)
 def details(i,path):
- im,d,w,h=page(True);header(d,w,145);m=54
- group,status=label(i)
- d.text((m,315),'HABERİN AYRINTISI',font=font(40,'bold'),fill=Y)
+ im,d,w,h=page(True);y=header(d,w,True,i);m=52
+ d.rectangle((m,y,m+425,y+68),fill=Y)
+ d.text((m+20,y+12),'HABERİN AYRINTISI',font=font(38),fill=G)
  data=[]
  if i.get('kind')=='municipal_event':
   for title,key in [('TARİH / SAAT','start'),('MEKÂN','venue'),('BİLET','price')]:
@@ -125,41 +131,70 @@ def details(i,path):
  elif i.get('kind')=='uym':
   data=[('KAYNAK','İBB Ulaşım Yönetim Merkezi'),('KISITLAMA',clean(i.get('closure')) or 'Resmî duyuru'),('DURUM','Yeniden açılma ve anlık yoğunluk doğrulanmadı.')]
  elif i.get('kind')=='test':
-  data=[('FORMAT','4:5 haber kapağı'),('VİDEO','9:16 hareketli grafik'),('DURUM','Özel Telegram test gönderimi')]
+  data=[('GÖRSEL','Bahçeşehir Gölet Parkı arşiv fotoğrafı'),('VİDEO','Türkçe yapay zekâ seslendirmesi'),('DURUM','Bu bir sistem testidir, gerçek haber değildir.')]
  else:
-  src=clean(i.get('publisher') or 'Kaynak') 
-  data=[('KAYNAK',crop(src,90)),('KONTROL',timestamp(i)),('DURUM','Haber metni ve gerçek görseller editör teyidi bekliyor.')]
- y=430
+  data=[('KAYNAK',crop(i.get('publisher') or 'Haber kaynağı',90)),('KONTROL',timestamp(i)),('DURUM','Editör teyidi gerekiyor.' if i.get('kind')=='rss' else 'Resmî duyuru; güncelliği kontrol edin.')]
+ y+=133
  for heading,value in data:
-  d.rounded_rectangle((m,y,w-m,y+320),radius=18,fill=G,outline=GRID,width=3)
-  d.text((m+30,y+28),heading,font=font(30,'bold'),fill=Y)
-  block(d,value,m+30,y+96,w-2*m-60,195,55,28,W,'bold')
-  y+=350
- footer(d,w,h,True);im.save(path)
+  d.text((m,y),heading,font=font(31,'bold'),fill=Y)
+  y+=52
+  end=block(d,value,m,y,w-2*m,215,66,32,W,'bold')
+  y=max(y+240,end+25)
+  d.line((m,y,w-m,y),fill=Y,width=3);y+=45
+ footer(d,w,h,True,i);im.save(path)
 def closing(i,path):
  im,d,w,h=page(True)
- d.rounded_rectangle((400,605,680,885),radius=50,fill=Y)
- d.text((540,745),'B!',font=font(170),fill=DARK,anchor='mm')
- d.text((540,960),'BAHÇEKENT',font=font(88),fill=W,anchor='mm')
- d.text((540,1070),'SON DAKİKA',font=font(88),fill=Y,anchor='mm')
- d.text((540,1210),'@bahcekentsondakika',font=font(36,'bold'),fill=W,anchor='mm')
- d.text((540,1340),'EDİTÖR ONAYI BEKLENİYOR',font=font(31,'bold'),fill=SOFT,anchor='mm')
- footer(d,w,h,True);im.save(path)
+ d.rounded_rectangle((400,480,680,760),radius=42,fill=Y)
+ d.text((540,620),'B!',font=font(170),fill=G,anchor='mm')
+ d.text((540,865),'BAHÇEKENT',font=font(96),fill=W,anchor='mm')
+ d.text((540,980),'SON DAKİKA',font=font(96),fill=Y,anchor='mm')
+ d.text((540,1130),'@bahcekentsondakika',font=font(38,'bold'),fill=W,anchor='mm')
+ d.text((540,1260),'GELİŞMELERİ TAKİP EDİN',font=font(34,'bold'),fill=Y,anchor='mm')
+ d.text((540,1400),'Ses: Seslen TTS • yapay zekâ',font=font(24,'body'),fill=SOFT,anchor='mm')
+ footer(d,w,h,True,i);im.save(path)
+def voice_scripts(i):
+ k=i.get('kind');title=crop(i.get('title'),260);title=title.replace('…','')
+ if k=='test':
+  return ['Bahçekent Son Dakika. Yeni haber tasarımımızla karşınızdayız!', 'Bu video, Türkçe seslendirme ve görsel gönderim testidir. Bahçeşehir Gölet Parkı görüntüsü arşivden alınmıştır.', 'Bahçekent Son Dakika. Gelişmeleri takip edin.']
+ if k=='municipal_event':
+  details=' '.join(clean(i.get(x)) for x in ('start','venue','price') if i.get(x))
+  return [f'Başakşehir Belediyesinin etkinlik programında: {title}.',f'{details}. Bilet durumu etkinliğin resmî sayfasından kontrol edilebilir.','Bahçekent Son Dakika. Gelişmeleri takip edin.']
+ if k in ('municipal_notice','uym'):
+  return [f'Resmî duyuru: {title}.','Duyurunun güncel durumu resmî kaynaktan kontrol edilmelidir.','Bahçekent Son Dakika. Gelişmeleri takip edin.']
+ return [f'Haber radarında yeni bir başlık: {title}.','Bu haber başlığı editör teyidi bekliyor. Henüz kesinleşmiş bilgi olarak paylaşılmadı.','Bahçekent Son Dakika. Gelişmeleri takip edin.']
+def narrate(i,out):
+ from seslen_tts import Seslen,wav_yaz
+ model=os.environ.get('SESLEN_TTS_MODEL')
+ if not model or not pathlib.Path(model).is_dir():raise RuntimeError('Ses modeli kurulmadı.')
+ tts=Seslen(klasor=model,is_parcacigi=2,denetim=False)
+ durations=[]
+ for n,script in enumerate(voice_scripts(i)):
+  path=out/f'voice{n}.wav'
+  # Engaging but not sensational: neutral for unverified or distressing news.
+  tone='heyecan' if n==0 and i.get('kind') in ('test','municipal_event') else 'notr'
+  wav_yaz(path,tts.tum(script,ses='nehir',ton=tone,hiz=1.02))
+  with wave.open(str(path),'rb') as wav:
+   length=wav.getnframes()/wav.getframerate()
+  if not 0.7<length<45:raise ValueError('Ses uzunluğu doğrulanamadı.')
+  durations.append(math.ceil((length+0.65)*25)/25)
+ return durations
 def render(i,out):
  out=pathlib.Path(out);out.mkdir(parents=True,exist_ok=True)
- cover(i,out/'haber_4x5.png')
- cover(i,out/'haber_9x16.png',True);details(i,out/'ayrinti.png');closing(i,out/'kapanis.png')
- # A continuous slow zoom, crossfade and clean branded hold. Silent motion graphic;
- # no synthetic event footage, background music, or unverified voiceover.
+ cover(i,out/'haber_4x5.png');cover(i,out/'haber_9x16.png',True);details(i,out/'ayrinti.png');closing(i,out/'kapanis.png')
+ durations=narrate(i,out)
  cmd=['ffmpeg','-y','-loglevel','error','-filter_complex_threads','1']
- for p,dur in [('haber_9x16.png',6),('ayrinti.png',5),('kapanis.png',3)]:
-  cmd+=['-loop','1','-framerate','25','-t',str(dur),'-i',str(out/p)]
- filt=('[0:v]scale=1080:1920,zoompan=z=\'min(zoom+0.00020,1.03)\':x=\'iw/2-iw/zoom/2\':y=\'ih/2-ih/zoom/2\':d=1:s=720x1280:fps=25,setsar=1,format=yuv420p,settb=1/25[a];'
-       '[1:v]scale=720:1280,setsar=1,format=yuv420p,settb=1/25[b];'
-       '[2:v]scale=720:1280,setsar=1,format=yuv420p,settb=1/25[c];'
-       '[a][b]xfade=transition=fade:duration=0.55:offset=5.45[ab];[ab][c]xfade=transition=fade:duration=0.5:offset=9.95,format=yuv420p[v]')
- cmd+=['-filter_complex',filt,'-map','[v]','-an','-c:v','libx264','-preset','fast','-crf','22','-threads','2','-movflags','+faststart',str(out/'haber_video.mp4')]
- subprocess.run(cmd,check=True,timeout=65,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+ for p,dur in zip(('haber_9x16.png','ayrinti.png','kapanis.png'),durations):
+  cmd+=['-loop','1','-framerate','25','-t',f'{dur:.2f}','-i',str(out/p)]
+ for n in range(3):cmd+=['-i',str(out/f'voice{n}.wav')]
+ filters=[]
+ for n,dur in enumerate(durations):
+  filters.append(f'[{n}:v]scale=720:1280,setsar=1,format=yuv420p,fps=25,fade=t=in:st=0:d=0.18,fade=t=out:st={dur-0.20:.2f}:d=0.20[v{n}]')
+  filters.append(f'[{n+3}:a]aresample=48000,highpass=f=70,apad,atrim=duration={dur:.2f},asetpts=PTS-STARTPTS[a{n}]')
+ filters.append('[v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[v][mix]')
+ filters.append('[mix]loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000[a]')
+ cmd+=['-filter_complex',';'.join(filters),'-map','[v]','-map','[a]','-c:v','libx264','-preset','fast','-crf','22','-threads','2','-c:a','aac','-b:a','112k','-movflags','+faststart',str(out/'haber_video.mp4')]
+ subprocess.run(cmd,check=True,timeout=95,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+ (out/'media_credits.txt').write_text((ARCHIVE_CREDIT+'\n' if use_archive(i) else '')+VOICE_CREDIT,encoding='utf-8')
  return out/'haber_4x5.png',out/'haber_video.mp4'
 def main():
  p=argparse.ArgumentParser();p.add_argument('item',type=pathlib.Path);p.add_argument('--output',required=True,type=pathlib.Path);a=p.parse_args();render(json.loads(a.item.read_text()),a.output)
