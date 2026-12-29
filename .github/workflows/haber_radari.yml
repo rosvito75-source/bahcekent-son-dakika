@@ -54,23 +54,36 @@ jobs:
           python radar.py --output out --state state.json $flags > radar.log
           python -c "import json;d=json.load(open('out/radar.json'));print('Sources:',len(d['feeds_ok']),'Candidates:',len(d['candidates']),'Source failures:',list(d['source_errors']))"
           python -c "import json;print('candidates='+str(len(json.load(open('out/radar.json'))['candidates'])))" >> "$GITHUB_OUTPUT"
+      - name: Ses modeli onbellegi
+        if: inputs.mode == 'test' || ((inputs.mode == 'scan' || github.event_name == 'schedule') && steps.scan.outputs.candidates != '0')
+        uses: actions/cache@v4
+        with:
+          path: .voice-model
+          key: seslen-turkish-864608bf65391e41564c5c45d56383c754ef8695
       - name: Grafik ve video araclari
         if: inputs.mode == 'test' || ((inputs.mode == 'scan' || github.event_name == 'schedule') && steps.scan.outputs.candidates != '0')
         run: |
-          python -m pip install pillow
+          python -m pip install pillow 'seslen-tts==0.3.20'
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
           if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core; fi
+      - name: Turkce ses modeli
+        if: inputs.mode == 'test' || ((inputs.mode == 'scan' || github.event_name == 'schedule') && steps.scan.outputs.candidates != '0')
+        env:
+          SESLEN_TTS_MODEL: ${{ github.workspace }}/.voice-model
+        run: python voice_setup.py
       - name: Ozel Telegram test mesaji
         if: inputs.mode == 'test'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SESLEN_TTS_MODEL: ${{ github.workspace }}/.voice-model
         run: python notify.py --test
       - name: Ozel Telegram taslak gonderimi
         if: inputs.mode == 'scan' || github.event_name == 'schedule'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SESLEN_TTS_MODEL: ${{ github.workspace }}/.voice-model
         run: python notify.py --send out/radar.json --state state.json
       - uses: actions/cache/save@v4
         if: always() && (inputs.mode == 'baseline' || inputs.mode == 'scan' || github.event_name == 'schedule') && hashFiles('state.json') != ''
