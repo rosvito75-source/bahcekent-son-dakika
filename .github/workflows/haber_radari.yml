@@ -35,12 +35,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_PAIR_CODE: ${{ secrets.TELEGRAM_PAIR_CODE }}
         run: python notify.py --pair
-      - name: Ozel Telegram test mesaji
-        if: inputs.mode == 'test'
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python notify.py --test
       - uses: actions/cache/restore@v4
         if: inputs.mode == 'baseline' || inputs.mode == 'scan' || github.event_name == 'schedule'
         with:
@@ -48,6 +42,7 @@ jobs:
           key: radar-state-${{ github.run_id }}
           restore-keys: radar-state-
       - name: Taslak tarama
+        id: scan
         if: inputs.mode == 'baseline' || inputs.mode == 'scan' || github.event_name == 'schedule'
         env:
           MODE: ${{ inputs.mode }}
@@ -58,12 +53,19 @@ jobs:
           if [ "$UYM_AUTHORIZED" = "true" ]; then flags="$flags --uym-authorized"; fi
           python radar.py --output out --state state.json $flags > radar.log
           python -c "import json;d=json.load(open('out/radar.json'));print('Sources:',len(d['feeds_ok']),'Candidates:',len(d['candidates']),'Source failures:',list(d['source_errors']))"
+          python -c "import json;print('candidates='+str(len(json.load(open('out/radar.json'))['candidates'])))" >> "$GITHUB_OUTPUT"
       - name: Grafik ve video araclari
-        if: (inputs.mode == 'scan' || github.event_name == 'schedule') && vars.UYM_AUTHORIZED == 'true'
+        if: inputs.mode == 'test' || ((inputs.mode == 'scan' || github.event_name == 'schedule') && steps.scan.outputs.candidates != '0')
         run: |
           python -m pip install pillow
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core; fi
+      - name: Ozel Telegram test mesaji
+        if: inputs.mode == 'test'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python notify.py --test
       - name: Ozel Telegram taslak gonderimi
         if: inputs.mode == 'scan' || github.event_name == 'schedule'
         env:
