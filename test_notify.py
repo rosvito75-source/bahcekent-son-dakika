@@ -1,6 +1,6 @@
 import unittest,tempfile,pathlib
-from unittest.mock import Mock
-from notify import Bot,BotError,pair,deliver
+from unittest.mock import Mock,patch
+from notify import Bot,BotError,pair,deliver,send_graphic_album
 class Telegram(unittest.TestCase):
  def test_reject_channel(self):
   b=Bot('123:'+'x'*30);b.call=Mock()
@@ -23,6 +23,22 @@ class Telegram(unittest.TestCase):
    item={'id':'test','kind':'rss','title':'Deneme','link':'https://example.com'}
    for x in range(2):deliver(b,123,{'candidates':[item]},p,False)
    self.assertEqual(b.call.call_count,1)
+ def test_all_candidate_types_request_video_album(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=pathlib.Path(td)/'state.json';b=Mock()
+   candidates=[{'id':str(i),'kind':kind,'title':'Test','link':'https://example.com'} for i,kind in enumerate(['rss','municipal_event','municipal_notice','uym'])]
+   with patch('notify.send_graphic_album') as album:
+    deliver(b,123,{'candidates':candidates},p)
+    self.assertEqual(album.call_count,4)
+    b.call.assert_not_called()
+ def test_album_is_private_photo_and_video(self):
+  b=Mock();b.call.return_value=[{'photo':[]},{'video':{}}]
+  with patch('notify.subprocess.run'):
+   send_graphic_album(b,123,{'id':'x','kind':'rss','title':'Test'},'Test')
+  method,data=b.call.call_args.args[:2]
+  self.assertEqual(method,'sendMediaGroup')
+  self.assertEqual(data['chat_id'],123)
+  self.assertEqual([m['type'] for m in data['media']],['photo','video'])
  def test_token_not_in_error(self):
   with self.assertRaises(BotError) as e:Bot('invalid-token')
   self.assertNotIn('invalid-token',str(e.exception))

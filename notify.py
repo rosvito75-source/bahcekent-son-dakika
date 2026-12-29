@@ -55,32 +55,37 @@ def compose(item):
  if not urls and str(item.get('link','')).startswith('https://'):urls=[item['link']]
  text=label+'\n\n'+title+'\n\n'+'\n'.join(dict.fromkeys(urls[:2]))+'\n\n'+str(item.get('note',''))+'\nInstagram paylaşımı YOK; editör onayı gerekli.'
  return text[:3500]
+def send_graphic_album(bot,cid,item,text):
+ # Generated artwork is a graphic preview, explicitly not footage.
+ with tempfile.TemporaryDirectory() as td:
+  p=pathlib.Path(td)
+  (p/'item.json').write_text(json.dumps(item,ensure_ascii=False))
+  subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('news_media.py')),str(p/'item.json'),'--output',str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=90)
+  caption=(('GÖRSEL / VİDEO • EDİTÖR TASLAĞI\n'+text)[:900]+'\nGrafik video (gerçek olay görüntüsü değil).')
+  album=[{'type':'photo','media':'attach://cover','caption':caption},{'type':'video','media':'attach://video','supports_streaming':True}]
+  result=bot.call('sendMediaGroup',{'chat_id':cid,'media':album},{'cover':p/'haber_4x5.png','video':p/'haber_video.mp4'})
+  if not isinstance(result,list) or len(result)!=2:raise BotError('Telegram albüm yanıtı doğrulanamadı.')
+  return result
 def deliver(bot,cid,report,state_path,media=True):
- state=json.loads(state_path.read_text()) if state_path.exists() else {};count=0;uncertain=0
+ state=json.loads(state_path.read_text()) if state_path.exists() else {};count=0;albums=0;fallback=0;uncertain=0
  for item in report.get('candidates',[])[:5]:
   iid=item.get('id')
   if not iid or iid in state:continue
   text=compose(item)
-  with tempfile.TemporaryDirectory() as td:
-   p=pathlib.Path(td)
-   try:
-    if media and item.get('kind')=='uym' and item.get('recent') and item.get('priority',0)>=100:
-     (p/'report.json').write_text(json.dumps({'candidates':[item]},ensure_ascii=False))
-     try:subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('media.py')),str(p/'report.json'),'--output',str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=90)
-     except (subprocess.SubprocessError,OSError):
-      bot.call('sendMessage',{'chat_id':cid,'text':text+'\nGörsel üretilemedi.'})
-     else:
-      album=[{'type':'photo','media':'attach://cover','caption':text[:950]},{'type':'video','media':'attach://video'}]
-      bot.call('sendMediaGroup',{'chat_id':cid,'media':album},{'cover':p/'trafik_4x5.png','video':p/'trafik_preview.mp4'})
-    else:bot.call('sendMessage',{'chat_id':cid,'text':text,'link_preview_options':{'is_disabled':True}})
-   except BotError:
-    # Stop on uncertain delivery to avoid duplicating the same draft on retry. Manual verification needed.
-    state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();save_json(state_path,state);uncertain+=1
-    print('Bir Telegram gönderimi doğrulanamadı. Özel sohbeti kontrol edin; otomatik tekrar engellendi.')
-    break
-   else:
-    state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();save_json(state_path,state);count+=1
- print('Doğrulanmış Telegram gönderimi:',count)
+  try:
+   if media:
+    try:send_graphic_album(bot,cid,item,text);albums+=1
+    except (subprocess.SubprocessError,OSError):
+     # No second transport attempt: only render failures trigger text fallback.
+     bot.call('sendMessage',{'chat_id':cid,'text':text+'\nGÖRSEL/VİDEO ÜRETİM HATASI: taslak metin olarak iletildi.','link_preview_options':{'is_disabled':True}});fallback+=1
+   else:bot.call('sendMessage',{'chat_id':cid,'text':text,'link_preview_options':{'is_disabled':True}})
+  except BotError:
+   state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();save_json(state_path,state);uncertain+=1
+   print('Bir Telegram gönderimi doğrulanamadı. Özel sohbeti kontrol edin; otomatik tekrar engellendi.')
+   break
+  else:
+   state[iid]=dt.datetime.now(dt.timezone.utc).isoformat();save_json(state_path,state);count+=1
+ print('Doğrulanmış Telegram gönderimi:',count,'Görsel+video albümü:',albums,'Üretim hatasıyla metin:',fallback)
  if uncertain:raise BotError('Belirsiz sonuç; özel sohbet doğrulaması gerekli.')
 def main():
  p=argparse.ArgumentParser();mode=p.add_mutually_exclusive_group(required=True);mode.add_argument('--pair',action='store_true');mode.add_argument('--test',action='store_true');mode.add_argument('--send',type=pathlib.Path);p.add_argument('--state',type=pathlib.Path,default=pathlib.Path('state.json'));p.add_argument('--text-only',action='store_true');a=p.parse_args()
@@ -88,7 +93,12 @@ def main():
   bot=Bot(os.environ.get('TELEGRAM_BOT_TOKEN',''))
   if a.pair:pair(bot,os.environ.get('TELEGRAM_PAIR_CODE',''));return
   cid=bot.private(os.environ.get('TELEGRAM_CHAT_ID',''))
-  if a.test:bot.call('sendMessage',{'chat_id':cid,'text':'✅ Bahçekent Haber Radarı özel Telegram bağlantı testi başarılı. Instagram paylaşımı yapılmadı.'});print('Özel Telegram test mesajı API tarafından kabul edildi.')
+  if a.test:
+   item={'id':'media-test','kind':'test','title':'Haber radarı görsel ve video gönderim testi','observed':dt.datetime.now(dt.timezone.utc).isoformat()}
+   send_graphic_album(bot,cid,item,'TEST: Bu görsel ve video yalnızca sistem kontrolüdür, gerçek haber değildir. Instagram paylaşımı yapılmadı.')
+   print('Özel Telegram görsel + video albümü API tarafından kabul edildi.')
   else:deliver(bot,cid,json.loads(a.send.read_text()),a.state,not a.text_only)
- except BotError as e:print(str(e),file=sys.stderr);sys.exit(1)
+ except (BotError,subprocess.SubprocessError,OSError) as e:
+  # Don't print third-party exception details or secret-bearing URLs.
+  print(str(e) if isinstance(e,BotError) else 'Medya üretimi başarısız.',file=sys.stderr);sys.exit(1)
 if __name__=='__main__':main()
