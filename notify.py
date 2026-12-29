@@ -2,7 +2,7 @@
 import argparse, datetime as dt, json, mimetypes, os, pathlib, re, secrets, subprocess, sys, tempfile
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError,URLError
-from radar import save_json, norm
+from radar import save_json, norm, local_relevance, trusted_image_url
 class BotError(Exception):pass
 class Bot:
  def __init__(self,token,transport=urlopen):
@@ -73,7 +73,7 @@ def compose_caption(item,credits=''):
  elif kind=='uym':
   body=f'TRAFİK DUYURUSU\n\n{title}\n\nİBB Ulaşım Yönetim Merkezi duyurusuna göre. Yolun anlık açık/kapalı durumu ayrıca kontrol edilmeli.'
  else:
-  body=f'{title}\n\n{publisher+" tarafından aktarılan haber başlığı." if publisher else "Haber kaynaklarında yer alan başlık."} Ayrıntılar ve güncel durum henüz bağımsız olarak doğrulanmadı.'
+  body=f'{title}\n\n'+(str(item.get('brief',''))+'\n\n' if item.get('brief') else '')+'Ayrıntılar ve güncel durum henüz bağımsız olarak doğrulanmadı.'
  tags=['#Bahçekent','#SonDakika']
  for needle,tag in [('bahcesehir','#Bahçeşehir'),('basaksehir','#Başakşehir'),('esenyurt','#Esenyurt'),('istanbul','#İstanbul'),('hosdere','#Hoşdere')]:
   if needle in norm(title+' '+str(item.get('venue',''))):tags.append(tag)
@@ -81,12 +81,20 @@ def compose_caption(item,credits=''):
  if kind.startswith('municipal'):tags.append('#Belediye')
  urls=list(dict.fromkeys(str(x.get('link','')) for x in item.get('sources',[]) if str(x.get('link','')).startswith('https://')))
  if not urls and str(item.get('link','')).startswith('https://'):urls=[item['link']]
- if urls:body+='\n\nKaynak: '+urls[0]
- if credits:body+='\n\n'+credits
+ # Source/rights/voice credit is separate editorial review information, not social copy.
  body+='\n\n'+' '.join(tags)
  label='AÇIKLAMA METNİ • EDİTÖR TASLAĞI'
  if kind=='rss':label+=' (TEYİT BEKLİYOR)'
  return (label+'\n\n'+body)[:3900]
+def editorial_recommendation(item):
+ kind=item.get('kind')
+ if kind=='test':return 'SİSTEM TESTİ — PAYLAŞMA.'
+ if kind=='municipal_event':return 'ÖNERİ: Yerel etkinlik duyurusu olarak Story + Reels; etkinlik ve görsel izni teyit edilince paylaş.'
+ if kind=='rss':
+  title=norm(item.get('title',''))
+  urgent=any(x in title for x in ('trafik','trafig','metro','yol','kesinti','yikim','deprem','yangin','kaza'))
+  return ('ÖNCELİKLİ DEĞERLENDİR: Reels + Story. ' if urgent else 'ÖNERİ: Yerel gündem Reels. ')+'ŞİMDİ PAYLAŞMA: Olay, ayrıntı ve görsel izni editör tarafından teyit edilmeli.'
+ return 'ŞİMDİ PAYLAŞMA: Güncel durum ve görsel izni teyit edilmeli.'
 def send_graphic_album(bot,cid,item,text):
  # Generated artwork is a graphic preview, explicitly not footage.
  with tempfile.TemporaryDirectory() as td:
@@ -95,23 +103,23 @@ def send_graphic_album(bot,cid,item,text):
   subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name('news_media.py')),str(p/'item.json'),'--output',str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=150)
   credits_file=p/'media_credits.txt'
   credits=credits_file.read_text().strip() if credits_file.is_file() else 'Yapay zekâ seslendirmesi.'
-  tail='\n\nGrafik video; olay görüntüsü değildir.\n'+credits
-  head='GÖRSEL / SESLİ VİDEO • EDİTÖR TASLAĞI\n'+text
-  budget=max(0,1024-len(tail))
-  if len(head)>budget:
-   head=head[:max(0,budget-1)].rsplit(' ',1)[0]+'…'
-  caption=head+tail
+  caption='ÖZEL TASLAK • YAYIN ÖNCESİ TEYİT VE GÖRSEL İZNİ GEREKLİ\n\n'+str(item['title'])[:750]
   album=[{'type':'photo','media':'attach://cover','caption':caption},{'type':'video','media':'attach://video','supports_streaming':True}]
   result=bot.call('sendMediaGroup',{'chat_id':cid,'media':album},{'cover':p/'haber_4x5.png','video':p/'haber_video.mp4'})
   if not isinstance(result,list) or len(result)!=2:raise BotError('Telegram albüm yanıtı doğrulanamadı.')
   # Separate copyable caption, not truncated to Telegram's media-caption limit.
-  bot.call('sendMessage',{'chat_id':cid,'text':compose_caption(item,credits),'link_preview_options':{'is_disabled':True}})
+  bot.call('sendMessage',{'chat_id':cid,'text':compose_caption(item),'link_preview_options':{'is_disabled':True}})
+  # Separate private editorial verification note, never copied into an Instagram post.
+  bot.call('sendMessage',{'chat_id':cid,'text':('EDİTÖR KONTROL NOTU • PAYLAŞIMA DAHİL DEĞİL\n\n'+editorial_recommendation(item)+'\n\n'+credits+'\n'+str(item.get('link','')))[:3000],'link_preview_options':{'is_disabled':True}})
   return result
 def deliver(bot,cid,report,state_path,media=True):
  state=json.loads(state_path.read_text()) if state_path.exists() else {};count=0;albums=0;fallback=0;uncertain=0;render_errors=0
  for item in report.get('candidates',[])[:5]:
   iid=item.get('id')
   if not iid or iid in state:continue
+  if media and (not local_relevance(item.get('title','')+' '+item.get('venue','')) or (item.get('kind')=='rss' and not trusted_image_url(item.get('image_url',''),item.get('group',''))) or item.get('kind') not in ('rss','municipal_event') or not item.get('image_url')):
+   print('Yerel ilgi veya olay görseli şartını karşılamayan aday atlandı.')
+   continue
   text=compose(item)
   try:
    if media:

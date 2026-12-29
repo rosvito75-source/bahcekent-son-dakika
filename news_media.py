@@ -4,6 +4,7 @@ import argparse, datetime as dt, json, pathlib, re, subprocess, os, math, wave, 
 from PIL import Image, ImageDraw, ImageOps, ImageFont
 from zoneinfo import ZoneInfo
 from media import font as fallback_font
+from radar import trusted_image_url, norm
 BASE=pathlib.Path(__file__).parent
 G='#04362C'; Y='#FFD713'; W='#FFFFFF'; INK='#0F1C1A'; LIGHT='#DDEBE0'; PANEL='#C2D9C9'; SOFT='#536F60'; LINE='#9BB9A6'
 def font(n,kind='head'):
@@ -87,7 +88,7 @@ def footer(d,w,h,story,i,dark=False):
  d.line((42,y,w-42,y),fill=Y if dark else G,width=3)
  text(d,42,y+24,'@bahcekentsondakika',26,ink)
  text(d,w-42,y+25,'SİSTEM TESTİ' if i.get('kind')=='test' else 'ÖZEL TASLAK',22,Y if dark else G,'bold','rt')
- text(d,42,y+63,'YAPAY ZEKÂ SESİ  •  EDİTÖR ONAYI GEREKLİ',20,W if dark else SOFT,'body')
+
  d.rectangle((0,h-12,w,h),fill=Y)
 def headline(d,s,x,y,width,height,maxsize=105):
  # Variable typography, black-green ink and one yellow marker highlight.
@@ -115,8 +116,8 @@ def facts(i):
   return [(a,b) for a,b in [('TARİH / SAAT',v),('MEKÂN',clean(i.get('venue'))),('BİLET',clean(i.get('price'))),('YAŞ',clean(i.get('age')))] if b]
  if k=='uym':return [('KURUM','İBB UYM'),('KISITLAMA',clean(i.get('closure')) or 'Resmî duyuru'),('YOL DURUMU','Anlık durum teyit edilmeli.')]
  if k=='test':return [('GÖRSEL','Bahçeşehir Gölet Parkı arşivi'),('VİDEO','Türkçe sesli anlatım'),('DURUM','Gerçek haber değil, sistem testi.')]
- if k=='municipal_notice':return [('KURUM','Başakşehir Belediyesi'),('DURUM','Resmî duyuru'),('KONTROL','Güncel bilgi için resmî sayfa.')]
- return [('HABER KAYNAĞI',crop(i.get('publisher') or 'Haber kaynağı',100)),('HABER TARİHİ',timestamp(i)),('TEYİT','Editör kontrolü bekleniyor.')]
+ if k=='municipal_notice':return [('DURUM','Resmî duyuru'),('TARİH',timestamp(i))]
+ return [('HABER TARİHİ',timestamp(i)),('DURUM','Ayrıntılar teyit bekliyor.')]
 def info_rows(d,data,x,y,width,height,compact=False):
  # Adaptive editorial table; rows are real metadata, not invented statistics.
  rows=data[:4];n=len(rows)
@@ -133,11 +134,9 @@ def info_rows(d,data,x,y,width,height,compact=False):
 def photo_panel(im,d,path,caption,x,y,width,height,archive=False):
  # Archive stays proportional and separate. Event artwork can be re-framed.
  ph=Image.open(path).convert('RGB');bound=height-37
- if archive:
-  thumb=ImageOps.contain(ph,(width,bound),method=Image.Resampling.LANCZOS)
-  d.rectangle((x,y,x+width,y+bound),fill=PANEL);im.paste(thumb,(x+(width-thumb.width)//2,y+(bound-thumb.height)//2))
- else:
-  thumb=ImageOps.fit(ph,(width,bound),method=Image.Resampling.LANCZOS,centering=(.5,0));im.paste(thumb,(x,y))
+ # Preserve source watermarks and the whole original image.
+ thumb=ImageOps.contain(ph,(width,bound),method=Image.Resampling.LANCZOS)
+ d.rectangle((x,y,x+width,y+bound),fill=PANEL);im.paste(thumb,(x+(width-thumb.width)//2,y+(bound-thumb.height)//2))
  d.rectangle((x,y+bound,x+width,y+height),fill=G)
  text(d,x+13,y+bound+8,caption,20,W)
  return y+height
@@ -154,7 +153,7 @@ def cover(i,path,story=False,photo=None):
  y=end+26
  if has:
   ph=max(225,(628 if story else 398)+target-y)
-  y=photo_panel(im,d,photo or ARCHIVE,'RESMÎ ETKİNLİK GÖRSELİ • YAYIN İZNİ TEYİT EDİLMELİ' if photo else 'BAHÇEŞEHİR GÖLET PARKI • ARŞİV / 2020',m,y,width,ph,archive=photo is None)
+  y=photo_panel(im,d,photo or ARCHIVE,('ETKİNLİK GÖRSELİ' if i.get('kind')=='municipal_event' else 'HABER GÖRSELİ') if photo else 'BAHÇEŞEHİR GÖLET PARKI • ARŞİV / 2020',m,y,width,ph,archive=photo is None)
  else:
   # Clearly distinguish a typography-led news file from genuine event footage.
   boxh=144 if story else 110
@@ -167,15 +166,17 @@ def cover(i,path,story=False,photo=None):
  remaining=foot-y-22
  info_rows(d,facts(i),m,y,width,max(120,remaining),not story)
  footer(d,w,h,story,i);im.save(path)
-def details(i,path):
+def details(i,path,photo=None):
  im,d,w,h=page(True);y=header(d,w,True,i);m=42
  text(d,m,y,'HABERİN AYRINTISI',29,G);y+=58
  end=headline(d,upper(crop(i.get('title'),190)),m,y,w-2*m,420,94)
- y=max(y+390,end+30)
+ y=max(y+350,end+30)
+ if photo:
+  y=photo_panel(im,d,photo,'HABER GÖRSELİ',m,y,w-2*m,370)+28
  text(d,m,y,'NE BİLİYORUZ?',36,G);y+=62
- info_rows(d,facts(i),m,y,w-2*m,610)
- y+=655
- note=clean(i.get('note')) or ('Bu bir sistem testidir.' if i.get('kind')=='test' else 'Haber ayrıntıları paylaşım öncesinde doğrulanmalıdır.')
+ info_rows(d,facts(i),m,y,w-2*m,250 if photo else 610)
+ y+=285 if photo else 655
+ note=(clean(i.get('brief')) or 'Ayrıntılar teyit bekliyor.') if i.get('kind')=='rss' else 'Etkinliğin güncel durumu kontrol edilmeli.' if i.get('kind')=='municipal_event' else 'Bu bir sistem testidir.' if i.get('kind')=='test' else 'Güncel durum kontrol edilmeli.'
  d.rectangle((m,y,w-m,y+180),fill=G)
  block(d,crop(note,260),m+25,y+22,w-2*m-50,143,32,23,W,'body')
  footer(d,w,h,True,i);im.save(path)
@@ -189,7 +190,7 @@ def closing(i,path):
  d.line((185,1038,895,1038),fill=Y,width=3)
  text(d,540,1120,'@bahcekentsondakika',38,W,'bold','mm')
  text(d,540,1235,'GELİŞMELERİ TAKİP EDİN',32,Y,'bold','mm')
- text(d,540,1390,'Ses: Seslen TTS • yapay zekâ',24,W,'body','mm')
+
  footer(d,1080,1920,True,i,True);im.save(path)
 def voice_scripts(i):
  k=i.get('kind');title=crop(i.get('title'),260);title=title.replace('…','')
@@ -200,7 +201,7 @@ def voice_scripts(i):
   return [f'Başakşehir Belediyesinin etkinlik programında: {title}.',f'{details}. Bilet durumu etkinliğin resmî sayfasından kontrol edilebilir.','Bahçekent Son Dakika. Gelişmeleri takip edin.']
  if k in ('municipal_notice','uym'):
   return [f'Resmî duyuru: {title}.','Duyurunun güncel durumu resmî kaynaktan kontrol edilmelidir.','Bahçekent Son Dakika. Gelişmeleri takip edin.']
- return [f'Haber radarında yeni bir başlık: {title}.','Bu haber başlığı editör teyidi bekliyor. Henüz kesinleşmiş bilgi olarak paylaşılmadı.','Bahçekent Son Dakika. Gelişmeleri takip edin.']
+ return [title.rstrip('.!?')+'.',clean(i.get('brief')) or 'Gelişmenin ayrıntıları henüz bağımsız olarak doğrulanmadı.', 'Bahçekent Son Dakika.']
 def narrate(i,out):
  from seslen_tts import Seslen,wav_yaz
  model=os.environ.get('SESLEN_TTS_MODEL')
@@ -210,17 +211,22 @@ def narrate(i,out):
  for n,script in enumerate(voice_scripts(i)):
   path=out/f'voice{n}.wav'
   # Engaging but not sensational: neutral for unverified or distressing news.
-  tone='heyecan' if n==0 and i.get('kind') in ('test','municipal_event') else 'notr'
-  wav_yaz(path,tts.tum(script,ses='nehir',ton=tone,hiz=1.02))
+  sensitive=any(x in norm(i.get('title','')) for x in ('oldu','hayatini kaybetti','yaralandi','yangin','kaza','saldiri','deprem','yikim'))
+  tone='merak' if n==0 and not sensitive else 'notr'
+  wav_yaz(path,tts.tum(script,ses='ayse',ton=tone,uslup='haber',hiz=1.04,yogunluk=0.65))
   with wave.open(str(path),'rb') as wav:
    length=wav.getnframes()/wav.getframerate()
   if not 0.7<length<45:raise ValueError('Ses uzunluğu doğrulanamadı.')
   durations.append(math.ceil((length+0.65)*25)/25)
  return durations
 def event_photo(i,out):
- # Only municipal-event artwork from its own official image host, for private review.
+ # Only exact images linked by the publisher feed or official event page.
  url=i.get('image_url','')
- if i.get('kind')!='municipal_event' or not re.fullmatch(r'https://bilet\.basaksehir\.bel\.tr/upload/etkinlik/[A-Za-z0-9_./-]+\.(?:jpg|jpeg|png)',url,re.I) or '..' in url:return None
+ if i.get('kind')=='municipal_event':
+  if not re.fullmatch(r'https://bilet\.basaksehir\.bel\.tr/upload/etkinlik/[A-Za-z0-9_./-]+\.(?:jpg|jpeg|png)',url,re.I) or '..' in url:return None
+ elif i.get('kind')=='rss':
+  if not trusted_image_url(url,i.get('group','')):return None
+ else:return None
  class NoRedirect(urllib.request.HTTPRedirectHandler):
   def redirect_request(self,*args,**kwargs):return None
  try:
@@ -228,7 +234,7 @@ def event_photo(i,out):
   with op.open(urllib.request.Request(url,headers={'User-Agent':'BahcekentNewsRadar/1.0 official event preview'}),timeout=9) as r:data=r.read(5_000_001)
   if len(data)>5_000_000:return None
   with Image.open(io.BytesIO(data)) as p:
-   if p.format not in ('JPEG','PNG') or p.width*p.height>20_000_000:return None
+   if p.format not in ('JPEG','PNG','WEBP') or p.width*p.height>20_000_000 or p.width<300 or p.height<150:return None
    p.verify()
   with Image.open(io.BytesIO(data)) as p:
    q=p.convert('RGB');q.thumbnail((1600,1600));q.save(out/'event_photo.jpg',quality=94)
@@ -237,7 +243,8 @@ def event_photo(i,out):
 def render(i,out):
  out=pathlib.Path(out);out.mkdir(parents=True,exist_ok=True)
  photo=event_photo(i,out)
- cover(i,out/'haber_4x5.png',False,photo);cover(i,out/'haber_9x16.png',True,photo);details(i,out/'ayrinti.png');closing(i,out/'kapanis.png')
+ if photo is None and i.get('kind')!='test':raise RuntimeError('Olayla ilişkili kaynak görseli alınamadı; eksik haber gönderilmez.')
+ cover(i,out/'haber_4x5.png',False,photo);cover(i,out/'haber_9x16.png',True,photo);details(i,out/'ayrinti.png',photo);closing(i,out/'kapanis.png')
  durations=narrate(i,out)
  cmd=['ffmpeg','-y','-loglevel','error','-filter_complex_threads','1']
  for p,dur in zip(('haber_9x16.png','ayrinti.png','kapanis.png'),durations):
@@ -245,13 +252,16 @@ def render(i,out):
  for n in range(3):cmd+=['-i',str(out/f'voice{n}.wav')]
  filters=[]
  for n,dur in enumerate(durations):
-  filters.append(f'[{n}:v]scale=720:1280,setsar=1,format=yuv420p,fps=25,fade=t=in:st=0:d=0.18,fade=t=out:st={dur-0.20:.2f}:d=0.20[v{n}]')
-  filters.append(f'[{n+3}:a]aresample=48000,highpass=f=70,apad,atrim=duration={dur:.2f},asetpts=PTS-STARTPTS[a{n}]')
- filters.append('[v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[v][mix]')
+  filters.append(f'[{n}:v]scale=720:1280,setsar=1,format=yuv420p,fps=25,settb=AVTB[v{n}]')
+  adur=dur-.24 if n<2 else dur
+  filters.append(f'[{n+3}:a]aresample=48000,highpass=f=70,apad,atrim=duration={adur:.2f},asetpts=PTS-STARTPTS[a{n}]')
+ filters.append(f'[v0][v1]xfade=transition=smoothleft:duration=0.24:offset={durations[0]-.24:.2f}[v01]')
+ filters.append(f'[v01][v2]xfade=transition=fade:duration=0.24:offset={sum(durations[:2])-.48:.2f},format=yuv420p[v]')
+ filters.append('[a0][a1][a2]concat=n=3:v=0:a=1[mix]')
  filters.append('[mix]loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000[a]')
  cmd+=['-filter_complex',';'.join(filters),'-map','[v]','-map','[a]','-c:v','libx264','-preset','fast','-crf','22','-threads','2','-c:a','aac','-b:a','112k','-movflags','+faststart',str(out/'haber_video.mp4')]
  subprocess.run(cmd,check=True,timeout=95,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
- credits=('Görsel: Başakşehir Belediyesi resmî etkinlik afişi, yalnız özel ön izleme. Yayın izni teyit edilmeli. '+str(i.get('link',''))+'\n') if photo else (ARCHIVE_CREDIT+'\n' if use_archive(i) else '')
+ credits=('Görsel: '+str(i.get('publisher','Haber kaynağı'))+' makale/etkinlik görseli. Olayı gösterdiği ve yayın izni editörce teyit edilmeli. '+str(i.get('link',''))+'\n') if photo else (ARCHIVE_CREDIT+'\n' if use_archive(i) else '')
  (out/'media_credits.txt').write_text(credits+VOICE_CREDIT,encoding='utf-8')
  return out/'haber_4x5.png',out/'haber_video.mp4'
 def main():

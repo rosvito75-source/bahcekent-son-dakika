@@ -9,13 +9,25 @@ UYM='https://uym.ibb.gov.tr/'
 UYM_FEED=UYM+'Json/DuyuruServis?top=0'
 KGM='https://yol.kgm.gov.tr/kapaliyollar/'
 HT='{https://trends.google.com/trending/rss}'
-LOCALS=('bahcekent','hosdere','bahcesehir','esenyurt','basaksehir','hadimkoy','avcilar','beylikduzu','buyukcekmece','arnavutkoy','nak kas','nakkas','kaya sehir','kayasehir')
+LOCALS=('bahcekent','hosdere','bahcesehir','esenkent','ispartakule','esenyurt','basaksehir','hadimkoy','nakkas','kayasehir','kaya sehir','kayabasi','sahintepe','guvercintepe','altinsehir','sazlidere','haramidere','mahmutbey','atakent')
+NEARBY=('avcilar','beylikduzu','buyukcekmece','arnavutkoy','kucukcekmece','halkali')
+SPORT=('futbol','basketbol','super lig','avrupa ligi','mac sonucu','transfer','gol atti','basaksehir fk','basaksehir futbol','sampiyonlar ligi','deplasman','ilk 11','ilk on bir','teknik direktor','rams basaksehir','bahcesehir koleji')
+LOCAL_IMPACT=('trafik','trafig','kaza','yol','metro','marmaray','ulasim','deprem','yangin','kesinti','etkinlik','duyuru','belediye','sel','firtina','kar yagisi','okul','hastane','otopark','insaat','yikim','altyapi','su kesintisi','elektrik','kapan','asayis')
 ROADS=('e-5','e5','d-100','d100','tem otoyol','tem baglanti','o-3','o-7','otoyol','tünel','tunel','kopru')
 CLOSURE=('trafige kapali','trafige kapat','serit kapali','serit trafige kapali','ulasima kapali','yol kapali','yol kapat')
 STOPS={'ve','ile','icin','bir','bu','da','de','son','dakika','haber','haberleri','istanbul','turkiye','oldu','aciklama','aciklandi','yapildi','yeni','gundem','gelen','gore','sonrasi','olan','uzere','olarak','saat','sonuc','nedeniyle'}
 def norm(s):
  s=unicodedata.normalize('NFKD',s.lower().replace('ı','i'))
  return ''.join(c for c in s if not unicodedata.combining(c))
+def local_relevance(s):
+ n=norm(s)
+ # The club/school name is not evidence that the story affects residents.
+ if any(x in n for x in SPORT):return False
+ if any(x in n for x in LOCALS):return True
+ if any(x in n for x in NEARBY) and any(x in n for x in LOCAL_IMPACT+ROADS):return True
+ # Major, city-wide weather/earthquake/service alerts can affect our readers.
+ if 'istanbul' in n and any(x in n for x in ('deprem','sari kod','turuncu kod','okullar tatil','genelinde su kesintisi','genelinde elektrik kesintisi','istanbul genelinde')):return True
+ return False
 def terms(s): return set(re.findall(r'[a-z0-9]{3,}',norm(s)))-STOPS
 def stamp():return dt.datetime.now(dt.timezone.utc)
 def parse_time(s):
@@ -37,19 +49,47 @@ FEEDS={
  'belediye_rss':gn('site:basaksehir.bel.tr (Bahçekent OR Bahçeşehir OR Hoşdere OR etkinlik OR duyuru) when:2d'),
  'gzt':'https://www.gzt.com/rss',
  'gzt_video':'https://www.gzt.com/rss?ContentType=video',
+ 'esenyurt_rss':'https://esenyurthaberleri.com/rss/esenyurt-7',
+ 'aa':'https://www.aa.com.tr/tr/rss/default?cat=guncel',
+ 'ahaber':'https://www.ahaber.com.tr/rss/news.xml',
  'trend':'https://trends.google.com/trending/rss?geo=TR',
 }
+def trusted_image_url(url,group):
+ hosts={'gzt':('img.piri.net',),'gzt_video':('img.piri.net',),'turkiye':('trthaberstatic.cdn.wp.trt.com.tr',),'esenyurt_rss':('esenyurthaberleri.com',),'aa':('cdnuploads.aa.com.tr',),'ahaber':('iahbr.tmgrup.com.tr',)}
+ try:
+  u=urllib.parse.urlparse(url)
+  if group=='ahaber' and u.scheme=='https' and u.hostname=='iaahbr.tmgrup.com.tr':
+   url=urllib.parse.parse_qs(u.query).get('u',[''])[0];u=urllib.parse.urlparse(url)
+  port=u.port
+ except ValueError:return ''
+ if u.scheme!='https' or u.hostname not in hosts.get(group,()) or u.username or u.password or port or '..' in u.path:return ''
+ if not re.search(r'\.(?:jpg|jpeg|png|webp)$',u.path,re.I) or any(x in norm(u.path) for x in ('logo','default','placeholder','no-image','noimage','no_image','temsil','arsiv','archive')):return ''
+ return url
+def short_description(raw,title):
+ # One short complete sentence, never article body, boilerplate or invented details.
+ clean=' '.join(html.unescape(re.sub(r'<[^>]*>',' ',raw or '')).split())
+ if not clean:return ''
+ parts=re.split(r'(?<=[.!?])\s+(?=[A-ZÇĞİÖŞÜ])',clean)
+ for line in parts:
+  if 6<=len(line.split())<=20 and not overlap(title,line) and len(line)<=240:return line
+ return ''
 def ident(*s):return hashlib.sha256('|'.join(s).encode()).hexdigest()[:24]
 def rss(data,group,now):
  out=[]
  for item in ET.fromstring(data).findall('.//item'):
   when=parse_time(item.findtext('pubDate')); title=html.unescape(item.findtext('title') or '').strip()
-  source=item.findtext('source') or ('TRT Haber' if group=='turkiye' else 'GZT' if group.startswith('gzt') else '')
+  source=item.findtext('source') or ('TRT Haber' if group=='turkiye' else 'GZT' if group.startswith('gzt') else 'Esenyurt Haberleri' if group=='esenyurt_rss' else 'Anadolu Ajansı' if group=='aa' else 'A Haber' if group=='ahaber' else '')
   link=item.findtext('link') or ''
   if not when or not title or not link.startswith('https://') or not (-10 <= (now-when).total_seconds()/60 <= 1440):continue
   if source and title.endswith(' - '+source):title=title[:-len(source)-3]
   if group=='yerel' and ('bahcesehir koleji' in norm(title) and not any(x in norm(title) for x in ('okul','mahalle','ilce','trafik'))):continue
-  out.append({'title': title,'link':link,'publisher':source or 'Google News','published':utc(when),'group':group,'kind':'rss'})
+  if not local_relevance(title):continue
+  media=item.find('{http://search.yahoo.com/mrss/}content')
+  enc=item.find('enclosure')
+  img=item.findtext('imageUrl') or item.findtext('image') or (media.get('url','') if media is not None and media.get('medium')=='image' else '') or (enc.get('url','') if enc is not None and enc.get('type','').startswith('image/') else '')
+  img=trusted_image_url(img,group)
+  out.append({'title': title,'link':link,'publisher':source or 'Google News','published':utc(when),'group':group,'kind':'rss','image_url':img,'brief':short_description(item.findtext('description'),title)})
+
  return out
 def trends(data,now):
  out=[]
@@ -92,12 +132,13 @@ def overlap(a,b):
 def rank(items,trend_items,now):
  clusters=[]
  for a in sorted(items,key=lambda a:a['published'],reverse=True):
+  if not local_relevance(a['title']):continue
   found=next((c for c in clusters if a['link'] in [z['link'] for z in c] or overlap(a['title'],c[0]['title'])),None)
   if found is None:clusters.append([a])
   elif a['link'] not in [z['link'] for z in found]:found.append(a)
  out=[]
  for c in clusters:
-  a=c[0]; title=a['title']; n=norm(title); age=max(0,(now-dt.datetime.fromisoformat(a['published'])).total_seconds()/3600)
+  a=next((z for z in c if trusted_image_url(z.get('image_url',''),z.get('group',''))),c[0]); title=a['title']; n=norm(title); age=max(0,(now-dt.datetime.fromisoformat(a['published'])).total_seconds()/3600)
   sources={norm(x['publisher']) for x in c}
   local=any(x in n for x in LOCALS)
   road=any(x in n for x in ROADS)
@@ -105,7 +146,7 @@ def rank(items,trend_items,now):
   bonus=max([min(24,round(math.log10(max(10,t['count']))*5)) for t in related] or [0])
   
   if any(i in n for i in ('fragmani yayinlandi mi','mac ne zaman','mac saat kacta','hangi kanalda','burc yorumu')):continue
-  score=round(max(0,30-age*3)+(24 if local else 0)+(20 if road and any(x in n for x in CLOSURE) else 0)+min(22,6*(len(sources)-1))+bonus)
+  score=round(max(0,30-age*3)+(32 if local else 10)+(20 if road and any(x in n for x in CLOSURE) else 0)+min(22,6*(len(sources)-1))+bonus)
   # A cluster has publication/corroboration signals only, not verified incident or social engagement.
   counts={m for z in c for m in re.findall(r'\b(\d+)\s+katli\b',norm(z['title']))}
   if len(counts)>1 and incident_signature(title):
@@ -147,7 +188,8 @@ def main():
    municipal,municipal_ok,municipal_errors=collect(lambda url:get(url,timeout=25),now);errors.update(municipal_errors)
    if municipal_ok:old['__municipal_last_check_v2']=utc(now)
   except Exception as e:errors['belediye']=str(e)[:180]
- top=sorted([a for a in alerts if a['recent'] and a['priority']>=85]+ranked+municipal,key=lambda a:a['priority'],reverse=True)
+ # An alert without matching event imagery remains in the internal report, not Telegram.
+ top=sorted([a for a in ranked if trusted_image_url(a.get('image_url',''),a.get('group',''))]+[a for a in municipal if a.get('image_url') and local_relevance(a.get('title','')+' '+a.get('venue',''))],key=lambda a:a['priority'],reverse=True)
  keep={k:v for k,v in old.items() if now-dt.datetime.fromisoformat(v)<dt.timedelta(days=14)}
  # First run baseline unless explicit local inspection; no external notification is implemented by default.
  candidates=[a for a in top if a['id'] not in keep and a['priority']>=40][:10]
@@ -157,7 +199,7 @@ def main():
   for a in top:keep[a['id']]=utc(now)
   candidates=[]
  save_json(args.state,keep)
- report={'status':'ONAY_BEKLİYOR','checked_at':utc(now),'feeds_ok':[k for k in FEEDS if k not in errors]+municipal_ok,'municipal_candidates':len(municipal),'source_errors':errors,'trend_count':len(tr),'source_items':len(items),'ranked_candidates':len(ranked),'recent_official_notices':sum(a['recent'] for a in alerts),'active_notices':alerts,'candidates':candidates,'no_publishing':True,'editorial_reference':{'gzt_web':'https://www.gzt.com/','gzt_instagram':'https://www.instagram.com/gzt/','gzt_x':'https://x.com/gztcom','social_metrics':'yetkili API olmadan ölçülmedi'},'note':'Kaynaklar gecikebilir; trafik yoğunluğu oranı, kamera ve sosyal medya ölçümleri bu sürümde doğrulanmış değil.'}
+ report={'status':'ONAY_BEKLİYOR','checked_at':utc(now),'feeds_ok':[k for k in FEEDS if k not in errors]+municipal_ok,'municipal_candidates':len(municipal),'source_errors':errors,'trend_count':len(tr),'source_items':len(items),'ranked_candidates':len(ranked),'photo_eligible_candidates':len(top),'recent_official_notices':sum(a['recent'] for a in alerts),'active_notices':alerts,'candidates':candidates,'no_publishing':True,'editorial_reference':{'gzt_web':'https://www.gzt.com/','gzt_instagram':'https://www.instagram.com/gzt/','gzt_x':'https://x.com/gztcom','social_metrics':'yetkili API olmadan ölçülmedi'},'note':'Kaynaklar gecikebilir; trafik yoğunluğu oranı, kamera ve sosyal medya ölçümleri bu sürümde doğrulanmış değil.'}
  save_json(args.output/'radar.json',report)
  print(json.dumps({k:report[k] for k in ('status','checked_at','feeds_ok','source_errors','trend_count','source_items','ranked_candidates','recent_official_notices')},ensure_ascii=False))
  for a in candidates:print(f"{a['priority']:3} | {a['status']} | {a['title'][:140]}")

@@ -23,13 +23,18 @@ class Telegram(unittest.TestCase):
    item={'id':'test','kind':'rss','title':'Deneme','link':'https://example.com'}
    for x in range(2):deliver(b,123,{'candidates':[item]},p,False)
    self.assertEqual(b.call.call_count,1)
- def test_all_candidate_types_request_video_album(self):
+ def test_only_local_photo_candidates_request_video_album(self):
   with tempfile.TemporaryDirectory() as td:
    p=pathlib.Path(td)/'state.json';b=Mock()
-   candidates=[{'id':str(i),'kind':kind,'title':'Test','link':'https://example.com'} for i,kind in enumerate(['rss','municipal_event','municipal_notice','uym'])]
+   candidates=[
+    {'id':'local','kind':'rss','title':'Esenyurt yol çalışması','group':'gzt','image_url':'https://img.piri.net/gzt/haber.jpg'},
+    {'id':'event','kind':'municipal_event','title':'Çocuk müzikali','venue':'Bahçeşehir','image_url':'https://bilet.basaksehir.bel.tr/upload/etkinlik/a.jpg'},
+    {'id':'far','kind':'rss','title':'Adana yol çalışması','group':'gzt','image_url':'https://img.piri.net/gzt/haber.jpg'},
+    {'id':'noimage','kind':'rss','title':'Bahçekent yol çalışması','group':'yerel'},
+    {'id':'alert','kind':'uym','title':'Bahçekent yol çalışması'}]
    with patch('notify.send_graphic_album') as album:
     deliver(b,123,{'candidates':candidates},p)
-    self.assertEqual(album.call_count,4)
+    self.assertEqual(album.call_count,2)
     b.call.assert_not_called()
  def test_album_is_private_photo_and_video(self):
   b=Mock();b.call.return_value=[{'photo':[]},{'video':{}}]
@@ -43,18 +48,22 @@ class Telegram(unittest.TestCase):
   self.assertEqual(method,'sendMessage')
   self.assertIn('AÇIKLAMA METNİ',data['text'])
   self.assertIn('TEYİT BEKLİYOR',data['text'])
+  self.assertNotIn('Yapay zekâ',data['text'])
+  self.assertIn('EDİTÖR KONTROL NOTU',b.call.call_args_list[2].args[1]['text'])
  def test_caption_has_verified_event_fields(self):
   text=compose_caption({'kind':'municipal_event','title':'Çocuk müzikali','venue':'Bahçeşehir','start':'2027-01-03 13:00','price':'100 TL','age':'3+','link':'https://example.com'},'Yapay zekâ seslendirmesi.')
-  for part in ['Çocuk müzikali','Bahçeşehir','2027-01-03 13:00','100 TL','3+','https://example.com','#Bahçeşehir','Yapay zekâ seslendirmesi.']:self.assertIn(part,text)
+  for part in ['Çocuk müzikali','Bahçeşehir','2027-01-03 13:00','100 TL','3+','#Bahçeşehir']:self.assertIn(part,text)
+  self.assertNotIn('https://example.com',text)
+  self.assertNotIn('Yapay zekâ',text)
  def test_unconfirmed_caption_is_attributed(self):
   text=compose_caption({'kind':'rss','title':'İstanbul yol haberi','publisher':'Örnek Haber','link':'https://example.com'})
-  self.assertIn('Örnek Haber',text)
+  self.assertNotIn('Örnek Haber',text)
   self.assertIn('doğrulanmadı',text)
   self.assertIn('#İstanbul',text)
  def test_render_failure_retries_without_text(self):
   with tempfile.TemporaryDirectory() as td:
    p=pathlib.Path(td)/'state.json';b=Mock()
-   item={'id':'x','kind':'rss','title':'Deneme'}
+   item={'id':'x','kind':'rss','title':'Bahçekent yol çalışması','group':'gzt','image_url':'https://img.piri.net/gzt/haber.jpg'}
    with patch('notify.send_graphic_album',side_effect=subprocess.CalledProcessError(1,'render')):
     with self.assertRaises(BotError):deliver(b,123,{'candidates':[item]},p)
     self.assertNotIn('x',json.loads(p.read_text()))

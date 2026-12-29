@@ -18,6 +18,19 @@ class Radar(unittest.TestCase):
  def test_news_unverified(self):
   a=dict(title='Bahcekent TEM baglanti yolu trafige kapali',link='https://example.com/a',publisher='Haber',published=NOW.isoformat(),group='trafik',kind='rss')
   self.assertEqual(rank([a],[],NOW)[0]['status'],'TEYİT_BEKLİYOR')
+ def test_strict_local_relevance(self):
+  for title in ['Esenyurt metro inşaatı','Bahçekent elektrik kesintisi','Avcılar E-5 trafiğe kapatıldı','İstanbul genelinde okullar tatil']:
+   self.assertTrue(local_relevance(title),title)
+  for title in ['Adana kaza','Ankara belediye etkinliği','Başakşehir FK futbol transferi','Bahçeşehir Koleji basketbol maçı','Türkiye gündemi']:
+   self.assertFalse(local_relevance(title),title)
+ def test_image_host_and_no_generic_image(self):
+  self.assertTrue(trusted_image_url('https://img.piri.net/gzt/2026/12/olay.webp','gzt'))
+  self.assertFalse(trusted_image_url('https://evil.test/a.jpg','gzt'))
+  self.assertFalse(trusted_image_url('https://img.piri.net/logo.webp','gzt'))
+  self.assertFalse(trusted_image_url('https://img.piri.net/gzt/olay.jpg','yerel'))
+ def test_no_unrelated_highscore(self):
+  a=dict(title='ABD gündem haberi',link='https://example.com/a',publisher='Haber',published=NOW.isoformat(),group='turkiye',kind='rss')
+  self.assertEqual(rank([a],[],NOW),[])
  def test_no_publishing(self):
   raw=Path(__file__).resolve().parent.joinpath('radar.py').read_text()
   self.assertNotIn('media_publish',raw)
