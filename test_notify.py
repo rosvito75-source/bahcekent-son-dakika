@@ -1,6 +1,6 @@
 import unittest,tempfile,pathlib
 from unittest.mock import Mock,patch
-from notify import Bot,BotError,pair,deliver,send_graphic_album
+from notify import Bot,BotError,pair,deliver,send_graphic_album,compose_caption
 class Telegram(unittest.TestCase):
  def test_reject_channel(self):
   b=Bot('123:'+'x'*30);b.call=Mock()
@@ -35,10 +35,22 @@ class Telegram(unittest.TestCase):
   b=Mock();b.call.return_value=[{'photo':[]},{'video':{}}]
   with patch('notify.subprocess.run'):
    send_graphic_album(b,123,{'id':'x','kind':'rss','title':'Test'},'Test')
-  method,data=b.call.call_args.args[:2]
+  method,data=b.call.call_args_list[0].args[:2]
   self.assertEqual(method,'sendMediaGroup')
   self.assertEqual(data['chat_id'],123)
   self.assertEqual([m['type'] for m in data['media']],['photo','video'])
+  method,data=b.call.call_args_list[1].args[:2]
+  self.assertEqual(method,'sendMessage')
+  self.assertIn('AÇIKLAMA METNİ',data['text'])
+  self.assertIn('TEYİT BEKLİYOR',data['text'])
+ def test_caption_has_verified_event_fields(self):
+  text=compose_caption({'kind':'municipal_event','title':'Çocuk müzikali','venue':'Bahçeşehir','start':'2027-01-03 13:00','price':'100 TL','age':'3+','link':'https://example.com'},'Yapay zekâ seslendirmesi.')
+  for part in ['Çocuk müzikali','Bahçeşehir','2027-01-03 13:00','100 TL','3+','https://example.com','#Bahçeşehir','Yapay zekâ seslendirmesi.']:self.assertIn(part,text)
+ def test_unconfirmed_caption_is_attributed(self):
+  text=compose_caption({'kind':'rss','title':'İstanbul yol haberi','publisher':'Örnek Haber','link':'https://example.com'})
+  self.assertIn('Örnek Haber',text)
+  self.assertIn('doğrulanmadı',text)
+  self.assertIn('#İstanbul',text)
  def test_token_not_in_error(self):
   with self.assertRaises(BotError) as e:Bot('invalid-token')
   self.assertNotIn('invalid-token',str(e.exception))

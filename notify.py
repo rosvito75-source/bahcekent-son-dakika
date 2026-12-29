@@ -2,7 +2,7 @@
 import argparse, datetime as dt, json, mimetypes, os, pathlib, re, secrets, subprocess, sys, tempfile
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError,URLError
-from radar import save_json
+from radar import save_json, norm
 class BotError(Exception):pass
 class Bot:
  def __init__(self,token,transport=urlopen):
@@ -55,6 +55,38 @@ def compose(item):
  if not urls and str(item.get('link','')).startswith('https://'):urls=[item['link']]
  text=label+'\n\n'+title+'\n\n'+'\n'.join(dict.fromkeys(urls[:2]))+'\n\n'+str(item.get('note',''))+'\nInstagram paylaşımı YOK; editör onayı gerekli.'
  return text[:3500]
+def compose_caption(item,credits=''):
+ """Copy-ready editorial caption, with source attribution and uncertainty intact."""
+ kind=item.get('kind','rss')
+ title=' '.join(str(item.get('title','')).split())[:700]
+ publisher=' '.join(str(item.get('publisher','')).split())[:100]
+ note=' '.join(str(item.get('note','')).split())[:700]
+ if kind=='test':
+  return 'AÇIKLAMA METNİ (TEST)\n\nBahçekent Haber Radarı görseli ve Türkçe sesli video hazır. Bu yalnızca sistem testidir; gerçek bir haber değildir.\n\n#Bahçekent #HaberRadarı'
+ if kind=='municipal_event':
+  body=f'{title}\n\nBaşakşehir Belediyesi etkinlik takviminde yer alan programın detayları:'
+  for label,key in [('Tarih ve saat','start'),('Yer','venue'),('Bilet','price'),('Yaş','age')]:
+   if item.get(key):body+=f'\n{label}: {item[key]}'
+  body+='\nBilet durumu değişebilir; güncel bilgiler resmî etkinlik sayfasında.'
+ elif kind=='municipal_notice':
+  body=f'{title}\n\nBaşakşehir Belediyesi tarafından yayımlanan duyurunun ayrıntıları resmî sayfada yer alıyor.'
+ elif kind=='uym':
+  body=f'TRAFİK DUYURUSU\n\n{title}\n\nİBB Ulaşım Yönetim Merkezi duyurusuna göre. Yolun anlık açık/kapalı durumu ayrıca kontrol edilmeli.'
+ else:
+  body=f'{title}\n\n{publisher+" tarafından aktarılan haber başlığı." if publisher else "Haber kaynaklarında yer alan başlık."} Ayrıntılar ve güncel durum henüz bağımsız olarak doğrulanmadı.'
+ tags=['#Bahçekent','#SonDakika']
+ for needle,tag in [('bahcesehir','#Bahçeşehir'),('basaksehir','#Başakşehir'),('esenyurt','#Esenyurt'),('istanbul','#İstanbul'),('hosdere','#Hoşdere')]:
+  if needle in norm(title+' '+str(item.get('venue',''))):tags.append(tag)
+ if item.get('group')=='trafik' or kind=='uym':tags.append('#Trafik')
+ if kind.startswith('municipal'):tags.append('#Belediye')
+ urls=list(dict.fromkeys(str(x.get('link','')) for x in item.get('sources',[]) if str(x.get('link','')).startswith('https://')))
+ if not urls and str(item.get('link','')).startswith('https://'):urls=[item['link']]
+ if urls:body+='\n\nKaynak: '+urls[0]
+ if credits:body+='\n\n'+credits
+ body+='\n\n'+' '.join(tags)
+ label='AÇIKLAMA METNİ • EDİTÖR TASLAĞI'
+ if kind=='rss':label+=' (TEYİT BEKLİYOR)'
+ return (label+'\n\n'+body)[:3900]
 def send_graphic_album(bot,cid,item,text):
  # Generated artwork is a graphic preview, explicitly not footage.
  with tempfile.TemporaryDirectory() as td:
@@ -72,6 +104,8 @@ def send_graphic_album(bot,cid,item,text):
   album=[{'type':'photo','media':'attach://cover','caption':caption},{'type':'video','media':'attach://video','supports_streaming':True}]
   result=bot.call('sendMediaGroup',{'chat_id':cid,'media':album},{'cover':p/'haber_4x5.png','video':p/'haber_video.mp4'})
   if not isinstance(result,list) or len(result)!=2:raise BotError('Telegram albüm yanıtı doğrulanamadı.')
+  # Separate copyable caption, not truncated to Telegram's media-caption limit.
+  bot.call('sendMessage',{'chat_id':cid,'text':compose_caption(item,credits),'link_preview_options':{'is_disabled':True}})
   return result
 def deliver(bot,cid,report,state_path,media=True):
  state=json.loads(state_path.read_text()) if state_path.exists() else {};count=0;albums=0;fallback=0;uncertain=0
@@ -103,7 +137,7 @@ def main():
   if a.test:
    item={'id':'media-test','kind':'test','title':'Bahçekent haber radarı yeni yüzüyle hazır','observed':dt.datetime.now(dt.timezone.utc).isoformat()}
    send_graphic_album(bot,cid,item,'TEST: Bu görsel ve sesli video yalnızca sistem kontrolüdür, gerçek haber değildir. Instagram paylaşımı yapılmadı.')
-   print('Özel Telegram görsel + sesli video albümü API tarafından kabul edildi.')
+   print('Özel Telegram görsel + sesli video albümü ve ayrı açıklama metni API tarafından kabul edildi.')
   else:deliver(bot,cid,json.loads(a.send.read_text()),a.state,not a.text_only)
  except (BotError,subprocess.SubprocessError,OSError) as e:
   # Don't print third-party exception details or secret-bearing URLs.
