@@ -4,7 +4,7 @@ No Instagram interaction. No secrets in files or logs."""
 import os, sys, pathlib, urllib.request, subprocess, json, math, wave
 from PIL import Image,ImageDraw,ImageFont,ImageOps,ImageFilter
 from seslen_tts import Seslen,wav_yaz
-P=pathlib.Path(os.environ.get('HALK_OUTPUT','halk_ekmek_reel')); P.mkdir(exist_ok=True)
+P=pathlib.Path(os.environ.get('HALK_OUTPUT','halk_ekmek_male')); P.mkdir(exist_ok=True)
 F=pathlib.Path(__file__).resolve().parent
 G='#04362C'; D='#082820'; Y='#FFD713'; L='#DDEBE0'; M='#86B49A'
 URLS=['https://www.ekremimamoglu.com/content/images/2022/06/image_halk_ekmek.jpg','https://www.gazetebirlik.com/cropImages/1280x/uploads/haberler/2026/05/SNwW-istanbul-halk-ekmek-fiyatlarina-zam-mi-geldi-5-mayis-2026-halk-ekmek-fiyatlari-ne-kadar-oldu-kepekli-ekmek-ve-normal-ekmek-kac-tl.jpg']
@@ -61,7 +61,7 @@ scripts=['Bahçekent için sevindiren bir haber! Bölgeden gelen bilgiye göre, 
 DS=[]
 for j,s in enumerate(scripts):
  p=P/f'voice{j}.wav'
- if not p.exists():wav_yaz(p,tts.tum(s,ses='ayse',ton='merak' if j==0 else 'notr',uslup='haber',hiz=1.07,yogunluk=.7))
+ if not p.exists():wav_yaz(p,tts.tum(s,ses='serdar',ton='merak' if j==0 else 'notr',uslup='haber',hiz=1.02,yogunluk=.58))
  with wave.open(str(p)) as w:DS.append(math.ceil((w.getnframes()/w.getframerate()+.6)*25)/25)
 print('Scene durations:',DS,flush=True)
 cmd=['ffmpeg','-y','-v','error','-filter_complex_threads','1']
@@ -72,7 +72,7 @@ for j,d in enumerate(DS):
  filters.append(f'[{j}:v]setsar=1,format=yuv420p,fade=t=in:st=0:d=0.18,fade=t=out:st={d-.22}:d=0.22[v{j}]')
  filters.append(f'[{j+3}:a]aresample=48000,apad,atrim=duration={d},asetpts=PTS-STARTPTS[a{j}]')
 filters+=['[v0][v1][v2]concat=n=3:v=1:a=0[v]','[a0][a1][a2]concat=n=3:v=0:a=1,loudnorm=I=-16:TP=-2.5:LRA=7,aresample=48000[a]']
-video=P/'Bahcekent_Halk_Ekmek_Reels.mp4'
+video=P/'Bahcekent_Halk_Ekmek_Erkek_Ses.mp4'
 cmd+=['-filter_complex',';'.join(filters),'-map','[v]','-map','[a]','-c:v','libx264','-preset','fast','-crf','20','-threads','2','-c:a','aac','-b:a','128k','-movflags','+faststart',str(video)]
 subprocess.run(cmd,check=True,timeout=100)
 from notify import Bot,BotError
@@ -82,11 +82,6 @@ if v['codec_name']!='h264' or a['codec_name']!='aac' or (v['width'],v['height'])
 print('MP4 validated:',info['format']['duration'])
 if '--send' in sys.argv:
  bot=Bot(os.environ['TELEGRAM_BOT_TOKEN']);cid=bot.private(os.environ['TELEGRAM_CHAT_ID'])
- result=bot.call('sendVideo',{'chat_id':cid,'video':'attach://video','caption':'🍞 Bahçekent Halk Ekmek haberi • Reels taslağı','supports_streaming':True,'width':v['width'],'height':v['height'],'duration':round(float(info['format']['duration']))},{'video':video})
+ result=bot.call('sendVideo',{'chat_id':cid,'video':'attach://video','caption':'🍞 Halk Ekmek haberi • ERKEK SESLENDİRMELİ yeni sürüm','supports_streaming':True,'width':v['width'],'height':v['height'],'duration':round(float(info['format']['duration']))},{'video':video})
  if not isinstance(result,dict) or not result.get('video',{}).get('file_id') or str(result.get('chat',{}).get('id'))!=str(cid):raise BotError('Telegram video teslimatı doğrulanamadı.')
  print('Doğrulanmış özel Telegram video teslimatı: 1',flush=True)
- result=bot.call('sendPhoto',{'chat_id':cid,'photo':'attach://photo'},{'photo':P/'Bahcekent_Halk_Ekmek_Kapak.jpg'})
- if not isinstance(result,dict) or not result.get('photo') or str(result.get('chat',{}).get('id'))!=str(cid):raise BotError('Telegram kapak teslimatı doğrulanamadı.')
- print('Doğrulanmış özel Telegram kapak teslimatı: 1',flush=True)
- bot.call('sendMessage',{'chat_id':cid,'text':'🍞 Bahçekent’e Halk Ekmek müjdesi!\n\nBölgeden gelen bilgiye göre Bahçekent’te Halk Ekmek büfesi hizmete açıldı. Yeni satış noktasıyla mahalle sakinlerinin uygun fiyatlı ekmeğe erişimi kolaylaşacak.\n\nMahallemize hayırlı olsun!\n\n#Bahçekent #Bahçeşehir #HalkEkmek'})
- bot.call('sendMessage',{'chat_id':cid,'text':'Özel editör notu: Açılış yerel bildirim; adres ve saat bağımsız olarak teyit edilmedi. Görseller 2022 ve Mayıs 2026 tarihli başka İHE büfelerinin arşiv fotoğrafları; Bahçekent açılışını göstermiyor. Yayın hakları doğrulanmadan paylaşmayın. Asıl açılış görüntüsü gelirse Reels güncellenebilir.'})

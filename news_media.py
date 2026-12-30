@@ -213,7 +213,7 @@ def narrate(i,out):
   # Engaging but not sensational: neutral for unverified or distressing news.
   sensitive=any(x in norm(i.get('title','')) for x in ('oldu','hayatini kaybetti','yaralandi','yangin','kaza','saldiri','deprem','yikim'))
   tone='merak' if n==0 and not sensitive else 'notr'
-  wav_yaz(path,tts.tum(script,ses='ayse',ton=tone,uslup='haber',hiz=1.04,yogunluk=0.65))
+  wav_yaz(path,tts.tum(script,ses='serdar',ton=tone,uslup='haber',hiz=1.02,yogunluk=0.58))
   with wave.open(str(path),'rb') as wav:
    length=wav.getnframes()/wav.getframerate()
   if not 0.7<length<45:raise ValueError('Ses uzunluğu doğrulanamadı.')
