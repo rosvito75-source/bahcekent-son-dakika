@@ -9,13 +9,13 @@ urls={
  'metrobus.jpg':'https://upload.wikimedia.org/wikipedia/commons/4/45/Otokar-Metrobus.jpg',
  'marmaray.jpg':'https://upload.wikimedia.org/wikipedia/commons/e/e6/TCDD_Ta%C5%9F%C4%B1mac%C4%B1l%C4%B1k_-_Marmaray_%40_Halkal%C4%B1%2C_2025.jpg'
 }
-for key,url in urls.items():
- p=P/key
- if not p.exists():
-  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'BahcekentEditorialPreview/1.0'}),timeout=25) as r: data=r.read(20_000_001)
-  if len(data)>20_000_000:raise RuntimeError('Image too large')
-  p.write_bytes(data)
- with Image.open(p) as im: im.verify()
+# Use locally archived CC-licensed assets; no external image request in the runner.
+import zipfile
+with zipfile.ZipFile(F/'transport_archive_cc_by_sa.zip') as archive:
+ for key in urls:
+  p=P/key
+  if not p.exists():p.write_bytes(archive.read(key))
+  with Image.open(p) as im:im.verify()
 def f(s,k='h'):return ImageFont.truetype(str(F/('BarlowCondensed-Bold.ttf' if k=='h' else 'Inter-Bold.ttf' if k=='b' else 'Inter-Regular.ttf')),s)
 def tx(d,xy,s,sz,col=L,k='h',anchor='lt'): d.text(xy,s,font=f(sz,k),fill=col,anchor=anchor)
 def canvas():
