@@ -1,0 +1,35 @@
+name: Yilbasi ulasim - ozel Telegram taslagi
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: yilbasi-ulasim-30-aralik-tek-sefer
+  cancel-in-progress: false
+jobs:
+  send_private_preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: .voice-model
+          key: seslen-turkish-864608bf65391e41564c5c45d56383c754ef8695
+      - name: Kurulum
+        run: |
+          python -m pip install pillow 'seslen-tts==0.3.20'
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
+      - name: Turkce ses modeli
+        env:
+          SESLEN_TTS_MODEL: ${{ github.workspace }}/.voice-model
+        run: python voice_setup.py
+      - name: Video ve kapagi ozel Telegrama gonder
+        env:
+          SESLEN_TTS_MODEL: ${{ github.workspace }}/.voice-model
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python send_yilbasi_news.py --send
